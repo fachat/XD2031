@@ -148,7 +148,9 @@ static cmdline_t main_options[] = {
                 "               -Xiec:U=9\n"
 		, NULL },
 	{ "rundir",	"R",	CMDL_CFG,	PARTYPE_PARAM,	main_set_param, NULL, &rundir_name,
-		"Set runtime directory, to be used instead of the current directory", NULL },
+		"Set runtime directory, to be used instead of the current directory.\n"
+		"               This is a hard limit, files outside of it are not accessible,\n"
+		"               neither with a path nor with a symlink", NULL },
 };
 
 #define	BUFFER_SIZE	8192
@@ -361,6 +363,10 @@ int main(int argc, char *argv[]) {
 		if(chdir(rundir_name)<0) { 
 			log_error("Couldn't change to directory %s, errno=%d (%s)\n",
 				rundir_name, os_errno(), os_strerror(os_errno()));
+		  	end(EXIT_RESPAWN_NEVER);
+		}
+		if (cmd_set_limit(".")) {
+			log_error("Couldn't get the real path of %s\n", rundir_name);
 		  	end(EXIT_RESPAWN_NEVER);
 		}
 	}

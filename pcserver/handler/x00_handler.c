@@ -110,7 +110,8 @@ static int x00_wrap(direntry_t *dirent, direntry_t **outde) {
 	uint8_t ftype = 0;
 	const char *p = name + strlen(name) - 4;
 
-	if (*p != '.') {
+	// note: the name can be shorter than the extension
+	if (p < name || *p != '.') {
 		mem_free(name);
 		return CBM_ERROR_OK;
 	}

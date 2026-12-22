@@ -2,4 +2,3 @@
 # They are shown as "k" in the summary, or as "p" if they now pass.
 
 assign2-4040.frs	assigns an image inside another image, which needs read/write access to a non-REL file in an image
-cmdchan1-4040.frs	only in shell-d64.sh, when c1541 (from VICE) is not installed

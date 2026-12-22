@@ -80,6 +80,8 @@ cmdbuf_t *buf_reserve_buf(int8_t channel_no, uint8_t bufno) {
 	// reserve a direct buffer
 	if (buffers[bufno].channel_no < 0) {
 		buffers[bufno].channel_no = channel_no;
+		buffers[bufno].real_endpoint = NULL;
+		buffers[bufno].recordlen = 0;
 		return buffers+bufno;
 	}
 	return NULL;

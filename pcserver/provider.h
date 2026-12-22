@@ -29,6 +29,7 @@
 #define PROVIDER_H
 
 #include <time.h>
+#include <stdbool.h>
 #include <string.h>
 
 #include "mem.h"
@@ -65,6 +66,7 @@ typedef struct _handler handler_t;
 typedef struct {
 	const char *name;	// provider name, used in ASSIGN as ID
 	const char *native_charset;	// name of the native charset for that provider
+	bool flat;		// there are no paths, i.e. "/" is a normal character
 	void (*init) (void);	// initialization routine
 	void (*free) (void);	// free routine
 
@@ -262,7 +264,10 @@ int provider_assign(int drive, drive_and_name_t *to_addr, charset_t cset,
 provider_t *provider_find(const char *pname);
 
 /**
- * change directory for an endpoint
+ * Change the current directory of a drive. The path is relative to the current directory, or
+ * to the assigned directory if it starts with "/". It can include disk images. 
+ * ".." goes to the parent, but never above the assigned directory. 
+ * If there is an error, the current directory does not change.
  */
 int provider_chdir(int drive, drive_and_name_t *to_addr, charset_t cset);
 
@@ -278,6 +283,12 @@ void provider_cleanup(endpoint_t * ep);
  * register a new provider, usually called at startup
  */
 int provider_register(provider_t * provider);
+
+/**
+ * Limit the file system provider to the given directory and what is below. This cannot be 
+ * left with paths or symlinks. Must be called before provider_init()
+ */
+int fs_provider_set_limit(const char *path);
 
 /*
  * initialize the provider registry

@@ -1,7 +1,4 @@
 
-- current disk drive is saved on load, but not on dir
-  @$2 does not switch to drive 2: as last/default drive
-  load"2:...",8 does
 - PET DIR D1
   dann DLOAD -> drive 0 (or at least not found)
   (DIR geht)

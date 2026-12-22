@@ -1,6 +1,6 @@
 
 # Note: "tcp" is not included, as it needs internet access
-DIRS=base dir files relfiles cmds blockcmd os9tests dualdrives
+DIRS=base paths dir files relfiles cmds blockcmd os9tests dualdrives
 
 # run all directories even if some fail, but return an error in the end
 tests:

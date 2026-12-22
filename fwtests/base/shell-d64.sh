@@ -22,6 +22,11 @@ TESTFILES="shell.d80 base.d64"
 
 # custom command to be executed after a test, but before the compare
 # Here used to extract the inner D64 from the shell D80 file
+# reads back the inner image with a tool from VICE
+if ! command -v ${VICE}c1541 > /dev/null; then
+	echo "Skipped $0, as c1541 (from VICE) is not installed"
+	exit 0
+fi
 CUSTOMPOSTCMD="${VICE}c1541 -attach shell.d80 -read inner.d64 base.d64"
 
 # files to compare after test iff files like <file>-<test> exist

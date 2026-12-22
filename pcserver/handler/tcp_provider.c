@@ -141,6 +141,8 @@ static type_t endpoint_type = {
 
 
 
+static void tnp_do_free(endpoint_t *ep);
+
 // close a file descriptor
 static int close_fd(File *file) {
 	int er = 0;
@@ -149,10 +151,17 @@ static int close_fd(File *file) {
 		close(file->sockfd);
 		file->sockfd = -1;
 	}
+	endpoint_t *ep = file->file.endpoint;
+
 	reg_remove(&file->file.endpoint->files, file);
 
 	mem_free(file->file.filename);
 	mem_free(file);
+
+	if (!ep->is_temporary && ep->is_assigned == 0 && reg_size(&(ep->files)) == 0) {
+		// endpoint was not needed anymore, except for this file. See provider_cleanup()
+		tnp_do_free(ep);
+	}
 	return er;
 }
 
@@ -175,6 +184,8 @@ static void tnp_free_file(registry_t *reg, void *en) {
 static void tnp_free_ep(registry_t *reg, void *en) {
         (void) reg;
         tn_endpoint_t *tnpep = (tn_endpoint_t*)en;
+        // is only free'd below, not with the last file
+        tnpep->base.is_assigned = 1;
         reg_free(&(tnpep->base.files), tnp_free_file);
 	if (tnpep->hostname) {
 		mem_free(tnpep->hostname);
@@ -732,6 +743,7 @@ static handler_t tcp_file_handler = {
 provider_t tcp_provider = {
 	"tcp",
 	CHARSET_ASCII_NAME,		// not used as we don't do directories, but still
+	true,				// flat
 	tnp_init,
 	tnp_end,
 	tnp_temp,

@@ -84,6 +84,9 @@ int8_t provider_assign(uint8_t drive, const char *name, const char *assign_to);
 
 endpoint_t *provider_lookup(uint8_t drive, const char *drivename);
 
+// returns true if the endpoint is the default one, i.e. the server
+uint8_t provider_is_default(const endpoint_t *ep);
+
 uint8_t provider_register(const char *name, const provider_t * provider);
 
 void provider_set_default(const provider_t * prov, void *epdata);

@@ -68,6 +68,7 @@ void channel_free(int channo) {
 		       drive_and_name_free(chantable[i].searchpattern, chantable[i].num_pattern);
 		       chantable[i].searchpattern = NULL;
 		       chantable[i].searchdrv = -1;
+		       chantable[i].nextdir = false;
                }
         }
 }
@@ -93,6 +94,7 @@ bool channel_set(int channo, file_t *fp) {
 		       chantable[i].num_pattern = 0;
 		       chantable[i].searchpattern = NULL;
 		       chantable[i].searchdrv = -1;
+		       chantable[i].nextdir = false;
                        return true;
                }
         }

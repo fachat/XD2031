@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdint.h>
 
+#include <string.h>
 #include "debug.h"
 #include "bus.h"
 #include "provider.h"
@@ -371,11 +372,14 @@ debug_flush();
 
 	switch(txbuf->type) {
 	case FS_OPEN_DIRECT:
-		ptr = packet_get_buffer(txbuf) + 2;
+		// see assemble_filename_packet(): zero-terminated option string, drive, name
+		ptr = packet_get_buffer(txbuf);
+		ptr += strlen((char*)ptr) + 1;	// options
+		ptr += 2;			// drive and '#'
 		if (*ptr) {
 			// name after '#' is not empty - parse buffer number
 			plen = sscanf((char*)ptr, "%d", &bufno);
-			if (plen == 1) {
+			if (plen == 1 && bufno >= 0 && bufno < CONFIG_NUM_DIRECT_BUFFERS) {
 				buffer = buf_reserve_buf(channelno, bufno);
 			}
 		} else {

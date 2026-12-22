@@ -234,8 +234,25 @@ static int fake_seek(file_t *file, long pos, int flag) {
 // -----------------------------------------------------------------------
 // replacements for what the resolver needs from drives.c and provider.c
 
+endpoint_t *drive_current(drive_t *drv) {
+	return drv->ep;
+}
+
+// drives.c has its own unit test, so here only the absolute path
+endpoint_t *drive_path_start(drive_t *drv, const char **path, bool isdir) {
+	(void) isdir;
+	if (**path == '/') {
+		(*path)++;
+	}
+	return drv->ep;
+}
+
 drive_t *drive_find(int drive) {
 	return (drive == 0) ? &fake_drive : NULL;
+}
+
+drive_t *drive_find_by_endpoint(endpoint_t *ep) {
+	return (drive_current(&fake_drive) == ep) ? &fake_drive : NULL;
 }
 
 provider_t *provider_find(const char *name) {
@@ -359,6 +376,36 @@ static void root_missing() {
 	teardown();
 }
 
+static void check_path(int drive, endpoint_t *ep, const char *path, int expected_rv, const char *expected_dir, const char *expected_rest) {
+	setup();
+	root_fails = (expected_rv == CBM_ERROR_DRIVE_NOT_READY);
+
+	drive_and_name_t name;
+	drive_and_name_init(&name);
+	name.drive = drive;
+	name.name = (uint8_t*) path;
+
+	file_t *dir = NULL;
+	mu_assert_info("return value", resolve_path(ep, &name, CHARSET_ASCII, &dir) == expected_rv);
+	mu_assert_info_str_eq("directory", dir ? ((fake_file_t*) dir)->path : NULL, expected_dir);
+	if (expected_rest != NULL) {
+		mu_assert_info_str_eq("rest of path", (char*) name.name, expected_rest);
+	}
+	if (dir != NULL) {
+		dir->handler->fclose(dir, NULL, NULL);
+	}
+	teardown();
+}
+
+static void path() {
+	check_path(0, &fake_ep, "sub/file2", CBM_ERROR_OK, "/sub", "file2");
+	check_path(0, &fake_ep, "/sub/file2", CBM_ERROR_OK, "/sub", "file2");
+	// endpoint taken over from the previous name
+	check_path(NAMEINFO_LAST_DRIVE, &fake_ep, "/file1", CBM_ERROR_OK, "", "file1");
+	check_path(0, &fake_ep, "sub/nodir/x", CBM_ERROR_FILE_NOT_FOUND, "/sub", NULL);
+	check_path(0, &fake_ep, "file1", CBM_ERROR_DRIVE_NOT_READY, NULL, NULL);
+}
+
 // -----------------------------------------------------------------------
 
 static void check_endpoint(int drive, const char *drivename, endpoint_t *defep, int expected_rv, endpoint_t *expected_ep) {
@@ -467,6 +514,7 @@ int main(int argc, const char *argv[]) {
 	mu_add("dir_missing", dir_missing);
 	mu_add("dir_is_file", dir_is_file);
 	mu_add("root_missing", root_missing);
+	mu_add("path", path);
 	mu_add("endpoint", endpoint);
 	mu_add("open_file", open_file);
 	mu_add("open_mkdir", open_mkdir);

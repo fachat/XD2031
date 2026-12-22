@@ -1,0 +1,121 @@
+init
+
+message paths with "/" and ".." in file names of commands
+
+# chdir "sub/deep": ok
+send :FS_CHDIR .len 00 00 00 "sub/deep" 00
+expect :FS_REPLY .len 00 00
+
+# read ../file2
+send :FS_OPEN_RD .len 02 00 00 "../file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read ../../file1
+send :FS_OPEN_RD .len 02 00 00 "../../file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read /file1
+send :FS_OPEN_RD .len 02 00 00 "/file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read /sub/file2
+send :FS_OPEN_RD .len 02 00 00 "/sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read ../deep/file3
+send :FS_OPEN_RD .len 02 00 00 "../deep/file3" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE3"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read ./file3
+send :FS_OPEN_RD .len 02 00 00 "./file3" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE3"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+message leaving the assigned directory with a path is ok, as long as it is in the run directory
+
+# read ../../../tree/file1
+send :FS_OPEN_RD .len 02 00 00 "../../../tree/file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# list ../f*
+entry :FS_DATA .len 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 00
+entry :FS_DATA .len 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 00 "file2" 00
+send :FS_OPEN_DR .len 01 00 00 "../f*" 00
+expect :FS_REPLY .len 01 00
+send :FS_READ .len 01
+expectentry
+send :FS_READ .len 01
+expectentry
+send :FS_READ .len 01
+expect :FS_DATA_EOF .len 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 02 00
+send :FS_CLOSE .len 01
+expect :FS_REPLY .len 01 00
+
+# copy: ok
+send :FS_COPY .len 00 00 00 "/copy" 00 00 "../file2" 00
+expect :FS_REPLY .len 00 00
+
+# move: ok
+send :FS_MOVE .len 00 00 00 "../moved" 00 00 "/copy" 00
+expect :FS_REPLY .len 00 00
+
+# read /sub/moved
+send :FS_OPEN_RD .len 02 00 00 "/sub/moved" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# scratch: 1
+send :FS_DELETE .len 00 00 00 "../moved" 00
+expect :FS_REPLY .len 00 01 01
+
+# mkdir: ok
+send :FS_MKDIR .len 00 00 00 "/new" 00
+expect :FS_REPLY .len 00 00
+
+# rmdir: 1
+send :FS_RMDIR .len 00 00 00 "../../new" 00
+expect :FS_REPLY .len 00 01 01
+
+# read file3
+send :FS_OPEN_RD .len 02 00 00 "file3" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE3"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+message a wildcard does not match "." and ".."
+
+# rmdir * in deep, which has no directories: 1
+send :FS_RMDIR .len 00 00 00 "*" 00
+expect :FS_REPLY .len 00 01 00

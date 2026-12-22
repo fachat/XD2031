@@ -40,8 +40,13 @@ typedef struct {
        file_t           *fp;
        // directory traversal info
        int              searchdrv;
+       int              firstdrv;	// drive listed first
+       bool             nextdir;	// set when this is not the first directory of a listing
        int		num_pattern;
        drive_and_name_t *searchpattern;
+       // the patterns that apply to the current drive, pointing into searchpattern
+       int		num_drvpattern;
+       drive_and_name_t drvpattern[MAX_NAMEINFO_FILES+1];
 } chan_t;
 
 void channel_init();

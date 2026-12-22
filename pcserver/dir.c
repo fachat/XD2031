@@ -45,7 +45,7 @@ int dir_fill_entry_from_direntry(char *dest, charset_t outcset, int driveno, dir
 	struct tm *tp;
 
 	ssize_t size = de->size;
-	if (de->mode == FS_DIR_MOD_NAM) {
+	if (de->mode == FS_DIR_MOD_NAM || de->mode == FS_DIR_MOD_NAS) {
 		size = driveno;
 	}
 	// TODO: overflow check if ssize_t has more than 32 bits

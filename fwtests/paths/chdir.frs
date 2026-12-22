@@ -1,0 +1,221 @@
+
+message change directory
+
+# I0: 00, OK,00,00
+atn 28 6f
+send "I0" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# CD0:SUB: 00, OK,00,00
+atn 28 6f
+send "CD0:SUB" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE2
+atn 28 f0
+send "FILE2"
+atn 3f
+atn 48 60
+recv "FILE2"
+atn 5f
+atn 28 e0 3f
+
+# load 0:DEEP/FILE3
+atn 28 f0
+send "0:DEEP/FILE3"
+atn 3f
+atn 48 60
+recv "FILE3"
+atn 5f
+atn 28 e0 3f
+
+# load 0:../FILE1
+atn 28 f0
+send "0:../FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# load 0:/FILE1
+atn 28 f0
+send "0:/FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# CD0:DEEP: 00, OK,00,00
+atn 28 6f
+send "CD0:DEEP" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE3
+atn 28 f0
+send "FILE3"
+atn 3f
+atn 48 60
+recv "FILE3"
+atn 5f
+atn 28 e0 3f
+
+# CD0:..: 00, OK,00,00
+atn 28 6f
+send "CD0:.." 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE2
+atn 28 f0
+send "FILE2"
+atn 3f
+atn 48 60
+recv "FILE2"
+atn 5f
+atn 28 e0 3f
+
+# CD0:..: 00, OK,00,00
+atn 28 6f
+send "CD0:.." 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE1
+atn 28 f0
+send "FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+message the assigned directory is the top
+
+# CD0:..: 00, OK,00,00
+atn 28 6f
+send "CD0:.." 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE1
+atn 28 f0
+send "FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+message without drive number
+
+# CDSUB/DEEP: 00, OK,00,00
+atn 28 6f
+send "CDSUB/DEEP" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE3
+atn 28 f0
+send "FILE3"
+atn 3f
+atn 48 60
+recv "FILE3"
+atn 5f
+atn 28 e0 3f
+
+# CD:/: 00, OK,00,00
+atn 28 6f
+send "CD:/" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE1
+atn 28 f0
+send "FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# CDS*: 00, OK,00,00
+atn 28 6f
+send "CDS*" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE2
+atn 28 f0
+send "FILE2"
+atn 3f
+atn 48 60
+recv "FILE2"
+atn 5f
+atn 28 e0 3f
+
+# CD..: 00, OK,00,00
+atn 28 6f
+send "CD.." 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE1
+atn 28 f0
+send "FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+message errors do not change the directory
+
+# CD0:SUB: 00, OK,00,00
+atn 28 6f
+send "CD0:SUB" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# CD0:NODIR: 62, FILE NOT FOUND,00,00
+atn 28 6f
+send "CD0:NODIR" 0d
+atn 3f
+atn 48 6f
+recv "62, FILE NOT FOUND,00,00" 0d
+atn 5f
+
+# load FILE2
+atn 28 f0
+send "FILE2"
+atn 3f
+atn 48 60
+recv "FILE2"
+atn 5f
+atn 28 e0 3f

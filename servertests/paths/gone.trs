@@ -25,8 +25,12 @@ expect :FS_REPLY .len 00 4a
 send :FS_OPEN_DR .len 00 00 01 "*" 00
 expect :FS_REPLY .len 00 4a
 
-# chdir: drive not ready
+# chdir up: stays at the assigned directory
 send :FS_CHDIR .len 00 00 01 ".." 00
+expect :FS_REPLY .len 00 00
+
+# chdir down: drive not ready
+send :FS_CHDIR .len 00 00 01 "x" 00
 expect :FS_REPLY .len 00 4a
 
 # scratch: drive not ready

@@ -216,12 +216,24 @@ void parse_cmd_pars (uint8_t *cmdstr, uint8_t len, command_t cmd, nameinfo_t *re
 	}
 
       	uint8_t i = 0;
+	int lastno = driveno;
 	while (sep && i < MAX_NAMEINFO_FILES) {
 		sep = parse_drive (sep, &result->file[i]);
-		// unused drive is passed through to assign
-		if ( (cmd != CMD_ASSIGN && result->file[i].drive == NAMEINFO_UNUSED_DRIVE) 
-			|| result->file[i].drive == NAMEINFO_LAST_DRIVE) {
-			result->file[i].drive = driveno;
+		if (result->file[i].drive == NAMEINFO_LAST_DRIVE) {
+			// Colon without a drive. Use the drive of the name before this one. If there 
+			// is none, the last drive is only known to the caller
+			if (lastno != NAMEINFO_UNUSED_DRIVE) {
+				result->file[i].drive = lastno;
+			}
+		} else
+		if (result->file[i].drive == NAMEINFO_UNUSED_DRIVE) {
+			// unused drive is passed through to assign
+			if (cmd != CMD_ASSIGN) {
+				result->file[i].drive = driveno;
+			}
+		} else
+		if (result->file[i].drive != NAMEINFO_UNDEF_DRIVE) {
+			lastno = result->file[i].drive;
 		}
 		++i;
 	}
@@ -259,6 +271,11 @@ static void parse_open (uint8_t *filename, uint8_t load, uint8_t len, nameinfo_t
 		switch(*p) {
 		// file type options
 		case 'L':
+			if (p[1] == 0 && !result->pars.filetype) {
+				// no record length, so only opens an existing REL file
+				result->pars.filetype = 'L';
+				break;
+			}
 			if (p[1] != ',') {
 				result->cmd = CMD_SYNTAX;
 				return;
@@ -304,7 +321,11 @@ static void parse_open (uint8_t *filename, uint8_t load, uint8_t len, nameinfo_t
 			return;
 		}
 		p++;
-		if (*p && *p != ',') {
+		if (*p == 0) {
+			// end of name; do not read behind the terminating zero
+			break;
+		}
+		if (*p != ',') {
 			result->cmd = CMD_SYNTAX;
 			return;
 		}

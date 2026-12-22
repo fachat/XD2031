@@ -1,0 +1,68 @@
+
+init
+
+message copy files
+
+# copy: ok
+send :FS_COPY .len 00 00 00 "copy1" 00 00 "file1" 00
+expect :FS_REPLY .len 00 00
+
+send :FS_OPEN_RD .len 02 00 00 "copy1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# merge, further names without drive: ok
+send :FS_COPY .len 00 00 00 "merged" 00 00 "file1" 00 ff "sub/file2" 00 ff "sub/deep/file3" 00
+expect :FS_REPLY .len 00 00
+
+send :FS_OPEN_RD .len 02 00 00 "merged" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1FILE2FILE3"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# target exists: 63
+send :FS_COPY .len 00 00 00 "copy1" 00 00 "file1" 00
+expect :FS_REPLY .len 00 3f
+
+# second source is missing: 62
+send :FS_COPY .len 00 00 00 "broken" 00 00 "file1" 00 00 "nofile" 00
+expect :FS_REPLY .len 00 3e
+
+# and no target is left: 62
+send :FS_OPEN_RD .len 02 00 00 "broken" 00
+expect :FS_REPLY .len 02 3e
+
+# target directory is missing: 62
+send :FS_COPY .len 00 00 00 "nodir/x" 00 00 "file1" 00
+expect :FS_REPLY .len 00 3e
+
+# drive is not assigned: 74
+send :FS_COPY .len 00 00 05 "x" 00 00 "file1" 00
+expect :FS_REPLY .len 00 4a
+
+send :FS_COPY .len 00 00 00 "x" 00 05 "file1" 00
+expect :FS_REPLY .len 00 4a
+
+# only a target: 30
+send :FS_COPY .len 00 00 00 "x" 00
+expect :FS_REPLY .len 00 1e
+
+# into an image and back: ok
+send :FS_COPY .len 00 00 00 "disk/new" 00 00 "merged" 00
+expect :FS_REPLY .len 00 00
+
+send :FS_COPY .len 00 00 00 "back" 00 00 "disk/new" 00
+expect :FS_REPLY .len 00 00
+
+send :FS_OPEN_RD .len 02 00 00 "back" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1FILE2FILE3"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+

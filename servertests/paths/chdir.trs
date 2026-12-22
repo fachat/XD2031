@@ -2,7 +2,7 @@ init
 
 message change directory
 
-# into subdirectory: ok
+# chdir "sub": ok
 send :FS_CHDIR .len 00 00 00 "sub" 00
 expect :FS_REPLY .len 00 00
 
@@ -14,7 +14,7 @@ expect :FS_DATA_EOF .len 02 "FILE2"
 send :FS_CLOSE .len 02
 expect :FS_REPLY .len 02 00
 
-# deeper: ok
+# chdir "deep": ok
 send :FS_CHDIR .len 00 00 00 "deep" 00
 expect :FS_REPLY .len 00 00
 
@@ -26,7 +26,7 @@ expect :FS_DATA_EOF .len 02 "FILE3"
 send :FS_CLOSE .len 02
 expect :FS_REPLY .len 02 00
 
-# up: ok
+# chdir "..": ok
 send :FS_CHDIR .len 00 00 00 ".." 00
 expect :FS_REPLY .len 00 00
 
@@ -38,7 +38,7 @@ expect :FS_DATA_EOF .len 02 "FILE2"
 send :FS_CLOSE .len 02
 expect :FS_REPLY .len 02 00
 
-# up again: ok
+# chdir "..": ok
 send :FS_CHDIR .len 00 00 00 ".." 00
 expect :FS_REPLY .len 00 00
 
@@ -50,7 +50,47 @@ expect :FS_DATA_EOF .len 02 "FILE1"
 send :FS_CLOSE .len 02
 expect :FS_REPLY .len 02 00
 
-# up and down: ok
+message the assigned directory is the top
+
+# chdir "..": ok
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+
+# read file1
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "../../..": ok
+send :FS_CHDIR .len 00 00 00 "../../.." 00
+expect :FS_REPLY .len 00 00
+
+# read file1
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "sub/../../..": ok
+send :FS_CHDIR .len 00 00 00 "sub/../../.." 00
+expect :FS_REPLY .len 00 00
+
+# read file1
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+message absolute paths and combinations
+
+# chdir "sub/../sub/deep/": ok
 send :FS_CHDIR .len 00 00 00 "sub/../sub/deep/" 00
 expect :FS_REPLY .len 00 00
 
@@ -62,8 +102,8 @@ expect :FS_DATA_EOF .len 02 "FILE3"
 send :FS_CLOSE .len 02
 expect :FS_REPLY .len 02 00
 
-# two up: ok
-send :FS_CHDIR .len 00 00 00 "../.." 00
+# chdir "/": ok
+send :FS_CHDIR .len 00 00 00 "/" 00
 expect :FS_REPLY .len 00 00
 
 # read file1
@@ -74,22 +114,76 @@ expect :FS_DATA_EOF .len 02 "FILE1"
 send :FS_CLOSE .len 02
 expect :FS_REPLY .len 02 00
 
-# not found: file not found
+# chdir "sub": ok
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+
+# chdir "/sub/deep": ok
+send :FS_CHDIR .len 00 00 00 "/sub/deep" 00
+expect :FS_REPLY .len 00 00
+
+# read file3
+send :FS_OPEN_RD .len 02 00 00 "file3" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE3"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "./..//.": ok
+send :FS_CHDIR .len 00 00 00 "./..//." 00
+expect :FS_REPLY .len 00 00
+
+# read file2
+send :FS_OPEN_RD .len 02 00 00 "file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "/su*": ok
+send :FS_CHDIR .len 00 00 00 "/su*" 00
+expect :FS_REPLY .len 00 00
+
+# read file2
+send :FS_OPEN_RD .len 02 00 00 "file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "..": ok
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+
+message with an error the directory stays the same
+
+# chdir "sub": ok
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+
+# chdir "nodir": file not found
 send :FS_CHDIR .len 00 00 00 "nodir" 00
 expect :FS_REPLY .len 00 3e
 
-# is a file: file type mismatch
-send :FS_CHDIR .len 00 00 00 "file1" 00
+# chdir "deep/nodir": file not found
+send :FS_CHDIR .len 00 00 00 "deep/nodir" 00
+expect :FS_REPLY .len 00 3e
+
+# chdir "../file1": file type mismatch
+send :FS_CHDIR .len 00 00 00 "../file1" 00
 expect :FS_REPLY .len 00 40
 
-# empty name keeps the drive (was: drive removed): syntax error (invalid)
+# chdir "": syntax error (invalid)
 send :FS_CHDIR .len 00 00 00 00
 expect :FS_REPLY .len 00 28
 
-# read file1
-send :FS_OPEN_RD .len 02 00 00 "file1" 00
+# read file2
+send :FS_OPEN_RD .len 02 00 00 "file2" 00
 expect :FS_REPLY .len 02 00
 send :FS_READ .len 02
-expect :FS_DATA_EOF .len 02 "FILE1"
+expect :FS_DATA_EOF .len 02 "FILE2"
 send :FS_CLOSE .len 02
 expect :FS_REPLY .len 02 00

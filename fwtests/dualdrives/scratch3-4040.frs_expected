@@ -1,0 +1,153 @@
+]]ERR:Detected mismatch at line 732
+]]Rxd   : 0000  00 00                                             |                |
+]]Expect: 0000  01 00                                             |                |
+]]ERR:Detected mismatch at line 798
+]]Rxd   : 0000  31                                                |1               |
+]]Expect: 0000  32                                                |2               |
+]]ERR:Detected mismatch at line 816
+]]Rxd   : 0000  98 02                                             |                |
+]]Expect: 0000  01 00                                             |                |
+]]ERR:Detected mismatch at line 819
+]]Rxd   : 0000  42                                                |B               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 822
+]]Rxd   : 0000  4C                                                |L               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 825
+]]Rxd   : 0000  4F                                                |O               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 828
+]]Rxd   : 0000  43                                                |C               |
+]]Expect: 0000  22                                                |"               |
+]]ERR:Detected mismatch at line 831
+]]Rxd   : 0000  4B                                                |K               |
+]]Expect: 0000  42                                                |B               |
+]]ERR:Detected mismatch at line 834
+]]Rxd   : 0000  53                                                |S               |
+]]Expect: 0000  42                                                |B               |
+]]ERR:Detected mismatch at line 837
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  42                                                |B               |
+]]ERR:Detected mismatch at line 840
+]]Rxd   : 0000  46                                                |F               |
+]]Expect: 0000  22                                                |"               |
+]]ERR:Detected mismatch at line 843
+]]Rxd   : 0000  52                                                |R               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 846
+]]Rxd   : 0000  45                                                |E               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 849
+]]Rxd   : 0000  45                                                |E               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 852
+]]Rxd   : 0000  2E                                                |.               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 885
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  50                                                |P               |
+]]ERR:Detected mismatch at line 888
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  52                                                |R               |
+]]ERR:Detected mismatch at line 891
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  47                                                |G               |
+]]ERR:Detected mismatch at line 906
+]]Rxd   : 0000  01 00                                             |                |
+]]Expect: 0000  97 02                                             |                |
+]]ERR:Detected mismatch at line 909
+]]Rxd   : 0000  12                                                |                |
+]]Expect: 0000  42                                                |B               |
+]]ERR:Detected mismatch at line 912
+]]Rxd   : 0000  22                                                |"               |
+]]Expect: 0000  4C                                                |L               |
+]]ERR:Detected mismatch at line 915
+]]Rxd   : 0000  56                                                |V               |
+]]Expect: 0000  4F                                                |O               |
+]]ERR:Detected mismatch at line 918
+]]Rxd   : 0000  49                                                |I               |
+]]Expect: 0000  43                                                |C               |
+]]ERR:Detected mismatch at line 921
+]]Rxd   : 0000  43                                                |C               |
+]]Expect: 0000  4B                                                |K               |
+]]ERR:Detected mismatch at line 924
+]]Rxd   : 0000  45                                                |E               |
+]]Expect: 0000  53                                                |S               |
+]]ERR:Detected mismatch at line 930
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  46                                                |F               |
+]]ERR:Detected mismatch at line 933
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  52                                                |R               |
+]]ERR:Detected mismatch at line 936
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  45                                                |E               |
+]]ERR:Detected mismatch at line 939
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  45                                                |E               |
+]]ERR:Detected mismatch at line 942
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  2E                                                |.               |
+]]ERR:Detected mismatch at line 963
+]]Rxd   : 0000  22                                                |"               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 969
+]]Rxd   : 0000  30                                                |0               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 972
+]]Rxd   : 0000  32                                                |2               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 978
+]]Rxd   : 0000  32                                                |2               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 981
+]]Rxd   : 0000  41                                                |A               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 996
+]]Rxd   : 0000  01 00                                             |                |
+]]Expect: 0000  00 00                                             |                |
+]]ERR:Detected mismatch at line 999
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  12                                                |                |
+]]ERR:Detected mismatch at line 1002
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  22                                                |"               |
+]]ERR:Detected mismatch at line 1005
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  56                                                |V               |
+]]ERR:Detected mismatch at line 1008
+]]Rxd   : 0000  22                                                |"               |
+]]Expect: 0000  49                                                |I               |
+]]ERR:Detected mismatch at line 1011
+]]Rxd   : 0000  42                                                |B               |
+]]Expect: 0000  43                                                |C               |
+]]ERR:Detected mismatch at line 1014
+]]Rxd   : 0000  42                                                |B               |
+]]Expect: 0000  45                                                |E               |
+]]ERR:Detected mismatch at line 1017
+]]Rxd   : 0000  42                                                |B               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 1020
+]]Rxd   : 0000  22                                                |"               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 1053
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  22                                                |"               |
+]]ERR:Detected mismatch at line 1059
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  30                                                |0               |
+]]ERR:Detected mismatch at line 1062
+]]Rxd   : 0000  20                                                |                |
+]]Expect: 0000  31                                                |1               |
+]]ERR:Detected mismatch at line 1065
+]]Rxd   : 0000  50                                                |P               |
+]]Expect: 0000  20                                                |                |
+]]ERR:Detected mismatch at line 1068
+]]Rxd   : 0000  52                                                |R               |
+]]Expect: 0000  32                                                |2               |
+]]ERR:Detected mismatch at line 1071
+]]Rxd   : 0000  47                                                |G               |
+]]Expect: 0000  41                                                |A               |
+]]ERR:Detected mismatch at line 1086
+]]Rxd   : 0000  97 02                                             |                |
+]]Expect: 0000  98 02                                             |                |

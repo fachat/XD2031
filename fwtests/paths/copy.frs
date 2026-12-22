@@ -1,0 +1,132 @@
+
+message copy files
+
+# I0
+atn 28 6f
+send "I0" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# C0:COPY1=FILE1
+atn 28 6f
+send "C0:COPY1=FILE1" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load COPY1
+atn 28 f0
+send "COPY1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# C0:MERGED=FILE1,SUB/FILE2,SUB/DEEP/FILE3
+atn 28 6f
+send "C0:MERGED=FILE1,SUB/FILE2,SUB/DEEP/FILE3" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load MERGED
+atn 28 f0
+send "MERGED"
+atn 3f
+atn 48 60
+recv "FILE1FILE2FILE3"
+atn 5f
+atn 28 e0 3f
+
+# C0:COPY1=FILE1
+atn 28 6f
+send "C0:COPY1=FILE1" 0d
+atn 3f
+atn 48 6f
+recv "63, FILE EXISTS,00,00" 0d
+atn 5f
+
+# no target is left when a source is missing
+# C0:BROKEN=FILE1,NOFILE
+atn 28 6f
+send "C0:BROKEN=FILE1,NOFILE" 0d
+atn 3f
+atn 48 6f
+recv "62, FILE NOT FOUND,00,00" 0d
+atn 5f
+
+# open 0:BROKEN: 62, FILE NOT FOUND,00,00
+atn 28 f2
+send "0:BROKEN"
+atn 3f
+atn 48 6f
+recv "62, FILE NOT FOUND,00,00" 0d
+atn 5f
+atn 28 e2 3f
+
+# into an image, and out of it
+# C0:DISK/NEW=FILE1
+atn 28 6f
+send "C0:DISK/NEW=FILE1" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load DISK/NEW
+atn 28 f0
+send "DISK/NEW"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# C0:SUB/BACK=DISK/NEW
+atn 28 6f
+send "C0:SUB/BACK=DISK/NEW" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load SUB/BACK
+atn 28 f0
+send "SUB/BACK"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# to another drive
+# A1:=0:SUB
+atn 28 6f
+send "A1:=0:SUB" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# C1:DEEP/NEW=0:FILE1,1:FILE2,:BACK
+atn 28 6f
+send "C1:DEEP/NEW=0:FILE1,1:FILE2,:BACK" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load 0:SUB/DEEP/NEW
+atn 28 f0
+send "0:SUB/DEEP/NEW"
+atn 3f
+atn 48 60
+recv "FILE1FILE2FILE1"
+atn 5f
+atn 28 e0 3f
+

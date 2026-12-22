@@ -1,0 +1,87 @@
+init
+
+message assign relative to the current directory of a drive
+
+# chdir "sub": ok
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+
+# subdirectory: ok
+send :FS_ASSIGN .len 00 00 01 00 00 "deep" 00
+expect :FS_REPLY .len 00 00
+
+# read file3
+send :FS_OPEN_RD .len 02 00 01 "file3" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE3"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "..": ok
+send :FS_CHDIR .len 00 00 01 ".." 00
+expect :FS_REPLY .len 00 00
+
+# read file3
+send :FS_OPEN_RD .len 02 00 01 "file3" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE3"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# parent: ok
+send :FS_ASSIGN .len 00 00 02 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+
+# read file1
+send :FS_OPEN_RD .len 02 00 02 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# absolute: ok
+send :FS_ASSIGN .len 00 00 03 00 00 "/sub" 00
+expect :FS_REPLY .len 00 00
+
+# read file2
+send :FS_OPEN_RD .len 02 00 03 "file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# drive to its own parent: ok
+send :FS_ASSIGN .len 00 00 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+
+# read file1
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "sub": ok
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+
+# unassign: ok
+send :FS_ASSIGN .len 00 00 00 00 ff 00
+expect :FS_REPLY .len 00 00
+
+# is gone: drive not ready
+send :FS_OPEN_RD .len 00 00 00 "file1" 00
+expect :FS_REPLY .len 00 4a
+
+# read file3
+send :FS_OPEN_RD .len 02 00 01 "file3" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE3"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00

@@ -5,7 +5,7 @@
 
 tests:
 	@rc=0; for s in $(SCRIPTS); do						\
-		echo "== $(notdir $(CURDIR))/$$s"; ./$$s -qq || rc=1;		\
+		echo "== $(notdir $(CURDIR))/$$s"; bash ./$$s -qq || rc=1;		\
 	done; exit $$rc
 
 .PHONY: tests

@@ -34,6 +34,8 @@ To build and run all tests, simply run "make tests" in this directory. It return
 an error if any test fails. There are three groups:
 
 	unittests	test single modules. Needs gcc with address sanitizer
+			(and libcurl/ncurses). Includes a test that sends random 
+			packets to the server, see unittests/server/randomtest.c
 	servertests	send wireformat packets to the PC server (*.trs)
 	fwtests		send IEEE488 bus commands to the firmware compiled for
 			the PC, which then talks to the PC server (*.frs)
@@ -48,6 +50,9 @@ an error.
 To find memory errors, build the server with "make -C pcserver veryclean" and 
 "make -C pcserver SAN=1" before running the tests. Use COV=1 instead to measure the 
 test coverage.
+
+On GitHub all tests are run for each push, with and without SAN=1. It also builds the 
+firmware for the devices. See .github/workflows/tests.yml.
 
 
 Using
@@ -84,6 +89,14 @@ The server can then be configured with some command line options:
 		http=<hostname>[/<path>]
 			assigns an FTP or HTTP path to the drive.
 			Only FTP supports reading a directory though.
+
+	-R<directory>
+		Set the run directory, that is used as base for relative
+		paths. This is a hard limit: files outside of it are not
+		accessible, neither with a path like "../../file", nor with
+		a symlink. This includes the -A options and the config file.
+		Without this option the current directory is the run directory, 
+		and there is no limit.
 
 	-X<bus>:<cmd>
                send an 'X'-command to the specified bus, e.g. to set

@@ -1,0 +1,97 @@
+
+message change into and out of a disk image
+
+# I0: 00, OK,00,00
+atn 28 6f
+send "I0" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# CD0:DISK: 00, OK,00,00
+atn 28 6f
+send "CD0:DISK" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# save 0:NEW
+atn 28 f1
+send "0:NEW"
+atn 3f
+atn 28 61
+send "IMAGE"
+atn 3f
+atn 28 e1 3f
+
+# load NEW
+atn 28 f0
+send "NEW"
+atn 3f
+atn 48 60
+recv "IMAGE"
+atn 5f
+atn 28 e0 3f
+
+# load 0:../SUB/FILE2
+atn 28 f0
+send "0:../SUB/FILE2"
+atn 3f
+atn 48 60
+recv "FILE2"
+atn 5f
+atn 28 e0 3f
+
+# C0:COPY=0:../FILE1: 00, OK,00,00
+atn 28 6f
+send "C0:COPY=0:../FILE1" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load COPY
+atn 28 f0
+send "COPY"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# CD0:..: 00, OK,00,00
+atn 28 6f
+send "CD0:.." 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE1
+atn 28 f0
+send "FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# load 0:DISK/NEW
+atn 28 f0
+send "0:DISK/NEW"
+atn 3f
+atn 48 60
+recv "IMAGE"
+atn 5f
+atn 28 e0 3f
+
+# load 0:DISK/COPY
+atn 28 f0
+send "0:DISK/COPY"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f

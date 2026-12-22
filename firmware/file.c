@@ -101,14 +101,14 @@ int8_t file_open(uint8_t channel_no, bus_t *bus, errormsg_t *errormsg,
 #endif
 
 	// drive handling needed for error message drive
-	if (nameinfo.trg.drive == NAMEINFO_LAST_DRIVE) {
-		nameinfo.trg.drive = rtconf->last_used_drive;
+	// note: the drive itself is set in file_submit_call()
+	int8_t errdrive = nameinfo.trg.drive;
+	if (nameinfo.trg.drive == NAMEINFO_LAST_DRIVE || nameinfo.trg.drive == NAMEINFO_UNUSED_DRIVE) {
+		errdrive = rtconf->last_used_drive;
 	}
-	else if (nameinfo.trg.drive == NAMEINFO_UNUSED_DRIVE) {
-		// TODO: match CBM behavior
-		nameinfo.trg.drive = rtconf->last_used_drive;
+	if (!rtconf->errmsg_with_drive) {
+		errdrive = -1;
 	}
-	int8_t errdrive = rtconf->errmsg_with_drive ? nameinfo.trg.drive : -1;
 
 	// post-parse
 
@@ -226,6 +226,18 @@ uint8_t file_submit_call(uint8_t channel_no, uint8_t type, uint8_t *cmd_buffer,
 	assert_not_null(errormsg, "file_submit_call: errormsg is null");
 	assert_not_null(rtconf, "file_submit_call: rtconf is null");
 
+	uint8_t alldrives = 0;		// list the directories of all drives
+
+	drive_and_name_t *file0 = &nameinfo->file[0];
+
+	// Most commands and the directory have no target, only a list of names. The first one 
+	// then gives the drive that selects the provider
+	if (nameinfo->num_files > 0 && nameinfo->trg.name == NULL
+			&& nameinfo->trg.drive == NAMEINFO_UNUSED_DRIVE) {
+		nameinfo->trg.drive = file0->drive;
+		nameinfo->trg.drivename = file0->drivename;
+	}
+
 // ok
 	// check for default drive (here is the place to set the last used one)
 	if (nameinfo->trg.drive == NAMEINFO_LAST_DRIVE) {
@@ -234,6 +246,11 @@ uint8_t file_submit_call(uint8_t channel_no, uint8_t type, uint8_t *cmd_buffer,
 	else if (nameinfo->trg.drive == NAMEINFO_UNUSED_DRIVE) {
 		// TODO: match CBM behavior
 		nameinfo->trg.drive = rtconf->last_used_drive;
+		if (nameinfo->cmd == CMD_DIR) {
+			// Without a drive all drives are listed, starting with the last one used.
+			// But providers on the device can only list a single drive
+			alldrives = provider_is_default(provider_lookup(nameinfo->trg.drive, NULL));
+		}
 	}
 	else if (nameinfo->trg.drive < MAX_DRIVES) {
 		// only save real drive numbers as last used default
@@ -242,8 +259,10 @@ uint8_t file_submit_call(uint8_t channel_no, uint8_t type, uint8_t *cmd_buffer,
 
 	// if second name does not have a drive, use drive from first,
 	// but only if it is defined
-	if (nameinfo->file[0].drive == NAMEINFO_UNUSED_DRIVE && nameinfo->trg.drive != NAMEINFO_UNDEF_DRIVE) {
-		nameinfo->file[0].drive = nameinfo->trg.drive;
+	if (nameinfo->trg.drive != NAMEINFO_UNDEF_DRIVE
+			&& (file0->drive == NAMEINFO_LAST_DRIVE
+			|| (file0->drive == NAMEINFO_UNUSED_DRIVE && !alldrives))) {
+		file0->drive = nameinfo->trg.drive;
 	}
 
 	// here is the place to plug in other file system providers,
@@ -280,6 +299,16 @@ uint8_t file_submit_call(uint8_t channel_no, uint8_t type, uint8_t *cmd_buffer,
 			cconv_converter(CHARSET_PETSCII, endpoint->provider->charset(endpoint->provdata))
 				((char*)nameinfo->file[i].name, nameinfo->file[i].namelen, 
 				(char*)nameinfo->file[i].name, nameinfo->file[i].namelen);
+		}
+	}
+
+	if (alldrives) {
+		// Send the first pattern twice, first with the last drive used, then for all drives.
+		// The packet is assembled at the beginning of the command buffer, the names are at its
+		// end. So only do it when the additional pattern does not overwrite the names.
+		if (file0->name - cmd_buffer >= file0->namelen + 4 + nameinfo->num_files) {
+			nameinfo->trg.name = file0->name;
+			nameinfo->trg.namelen = file0->namelen;
 		}
 	}
 

@@ -123,6 +123,7 @@ static void* last_epdata = NULL;   // Used to detect if f_chdir needed,
 static struct {
    DIR    D;                       // work area for f_opendir()/f_readdir()
    uint8_t drive;                  // CBM drive number
+   bool   advanced_wildcards;      // setting when the directory was opened
    char   mask[_MAX_LFN + 1];      // search mask for files
    char   headline[16 + 1];        // headline of directory listing
 } dir;
@@ -131,9 +132,9 @@ static struct {
 // ----- Prototypes --------------------------------------------------------
 
 // helper functions
-static cbm_errno_t fs_read_dir(void *epdata, int8_t channelno, bool advanced_wildcards, packet_t *packet);
-static cbm_errno_t fs_move(char *buf);
-static void fs_delete(char *path, packet_t *p, bool advanced_wildcards);
+static cbm_errno_t fs_read_dir(void *epdata, int8_t channelno, packet_t *packet);
+static cbm_errno_t fs_move(const char *to, const char *from);
+static void fs_delete(char *path, const char *end, packet_t *p, bool advanced_wildcards);
 
 // Copy a filename/path limited to 16 characters
 // If the path is too long, copy only the last characters preceeded by ".."
@@ -316,7 +317,7 @@ static void fat_submit(void *epdata, packet_t *buf) {
 static void fat_submit_call_data(void *epdata, int8_t channelno, packet_t *txbuf, packet_t *rxbuf, 
    uint8_t (*callback)(int8_t channelno, int8_t errnum, packet_t *packet))
 {
-   // TODO: this breaks when reading the directory, as there rtconfig is needed for some reason
+   // note: there is no rtconfig here, so only the commands that open something may use it
    fat_submit_call_cmd(epdata, channelno, txbuf, rxbuf, NULL, callback);
 }
 
@@ -332,8 +333,13 @@ static void fat_submit_call_cmd(void *epdata, int8_t channelno, packet_t *txbuf,
    int8_t reply_as_usual = true;
    UINT transferred = 0;
    FIL *fp;
-   char *path = (char *) (txbuf->buffer + 1);
-   uint8_t len = txbuf->len - 1;
+   // Packets with names are assembled in assemble_filename_packet(): a zero-terminated
+   // option string, then for each name a byte with the drive and the zero-terminated name.
+   // Other packets (read, write, close) do not use these.
+   char *path = (char *) txbuf->buffer;
+   char *end = path + txbuf->wp;       // behind the last name
+   uint8_t drive = 0;
+   uint8_t len;
 
    FILINFO Finfo;  // holds file information returned by f_readdir/f_stat
                    // the long file name *lfname must be stored externally:
@@ -360,6 +366,25 @@ static void fat_submit_call_cmd(void *epdata, int8_t channelno, packet_t *txbuf,
       } else debug_puts("last_epdata == NULL\n");
       last_epdata = epdata;
    } else debug_puts("Same drive again.\n");
+
+   switch(txbuf->type) {
+      case FS_CHDIR:
+      case FS_MKDIR:
+      case FS_RMDIR:
+      case FS_OPEN_RD:
+      case FS_OPEN_WR:
+      case FS_OPEN_RW:
+      case FS_OPEN_OW:
+      case FS_OPEN_AP:
+      case FS_OPEN_DR:
+      case FS_MOVE:
+      case FS_DELETE:
+         path += strlen(path) + 1;     // skip options
+         drive = *path++;
+         break;
+      default:
+         break;
+   }
 
    switch(txbuf->type) {
       case FS_CHDIR:
@@ -457,10 +482,10 @@ static void fat_submit_call_cmd(void *epdata, int8_t channelno, packet_t *txbuf,
             dirmask given, is not a directory --> show matching files
             no dirmask given                  --> show all directory entries
          */
-         debug_printf("FS_OPEN_DIR for drive %d, ", txbuf->buffer[0]);
+         debug_printf("FS_OPEN_DIR for drive %d, ", drive);
          char *b, *d;
-         if (txbuf->len > 2) { // 2 bytes: drive number and zero terminator
-            debug_printf("dirmask '%s'\n", txbuf->buffer + 1);
+         if (*path) {
+            debug_printf("dirmask '%s'\n", path);
             // If path is a directory, list its contents
             if(f_stat(path, &Finfo) == FR_OK && Finfo.fattrib & AM_DIR) {
                debug_printf("'%s' is a directory\n", path);
@@ -484,7 +509,8 @@ static void fat_submit_call_cmd(void *epdata, int8_t channelno, packet_t *txbuf,
             shortname(dir.headline, dir.mask);
             strcpy(dir.mask, "*");
          }
-         dir.drive = txbuf->buffer[0];
+         dir.drive = drive;
+         dir.advanced_wildcards = fatfs_rtc ? fatfs_rtc->advanced_wildcards : false;
          fres = tbl_ins_dir(channelno);
          break;
 
@@ -496,12 +522,18 @@ static void fat_submit_call_cmd(void *epdata, int8_t channelno, packet_t *txbuf,
 
       case FS_MOVE:
          // rename / move a file
-         fres = fs_move(path);
+         // the new name is followed by the drive and name of the existing file
+         len = strlen(path) + 2;
+         if (path + len >= end) {
+            cres = CBM_ERROR_SYNTAX_NONAME;
+         } else {
+            cres = fs_move(path, path + len);
+         }
          break;
 
       case FS_DELETE:
          reply_as_usual = false;
-         fs_delete(path, rxbuf, fatfs_rtc->advanced_wildcards); // replies via rxbuf
+         fs_delete(path, end, rxbuf, fatfs_rtc->advanced_wildcards); // replies via rxbuf
          break;
 
       case FS_READ:
@@ -514,7 +546,7 @@ static void fat_submit_call_cmd(void *epdata, int8_t channelno, packet_t *txbuf,
             cres = CBM_ERROR_FILE_NOT_OPEN;
          } else if(ds) {
             // Read directory
-            cres = fs_read_dir(epdata, channelno, fatfs_rtc->advanced_wildcards, rxbuf);
+            cres = fs_read_dir(epdata, channelno, rxbuf);
          } else {
             // Read file
             fp = tbl_find_file(channelno);
@@ -582,7 +614,7 @@ static void fat_submit_call_cmd(void *epdata, int8_t channelno, packet_t *txbuf,
 
 // ----- Directories -------------------------------------------------------
 
-cbm_errno_t fs_read_dir(void *epdata, int8_t channelno, bool advanced_wildcards, packet_t *packet) {
+cbm_errno_t fs_read_dir(void *epdata, int8_t channelno, packet_t *packet) {
    FRESULT fres;
    int8_t tblpos = tbl_chpos(channelno);
    char *p = (char *) packet->buffer;
@@ -636,7 +668,7 @@ cbm_errno_t fs_read_dir(void *epdata, int8_t channelno, bool advanced_wildcards,
 #           if _USE_LFN
                if(Lfname[0]) filename = Lfname;
 #           endif
-            if(compare_pattern(filename, dir.mask, advanced_wildcards)) break;
+            if(compare_pattern(filename, dir.mask, dir.advanced_wildcards)) break;
          }
 
          // TODO: skip or skip not hidden files
@@ -670,6 +702,7 @@ cbm_errno_t fs_read_dir(void *epdata, int8_t channelno, bool advanced_wildcards,
 
          if(Finfo.fattrib & AM_DIR) {
             p[FS_DIR_MODE] = FS_DIR_MOD_DIR;    // DIR
+            p[FS_DIR_ATTR] = 0;
          } else {
             p[FS_DIR_MODE] = FS_DIR_MOD_FIL;
             p[FS_DIR_ATTR] = FS_DIR_TYPE_PRG;   // PRG for all files
@@ -717,21 +750,15 @@ cbm_errno_t fs_read_dir(void *epdata, int8_t channelno, bool advanced_wildcards,
 
 // ----- Rename a file or directory ----------------------------------------
 
-static cbm_errno_t fs_move(char *buf) {
+static cbm_errno_t fs_move(const char *to, const char *from) {
    // Rename/move a file or directory
    // DO NOT RENAME/MOVE OPEN OBJECTS!
    FRESULT fres;
-   uint8_t p = 0;
-   char *from, *to;
    FILINFO fileinfo;
 
-   // first find the two names separated by '='
-   while (buf[p] != 0 && buf[p] != '=') p++;
-   if (!buf[p]) return CBM_ERROR_SYNTAX_NONAME;
-
-   buf[p] = 0;
-   from = buf + p + 1;
-   to = buf;
+#  if _USE_LFN
+      fileinfo.lfname = NULL;    // not needed, but f_stat() would write to it
+#  endif
 
    debug_printf("FS_MOVE '%s' to '%s'", from, to); debug_putcrlf();
 
@@ -752,20 +779,21 @@ cbm_errno_t _scratch(const char *path) {
    return conv_fresult(fres);
 }
 
-/* Deletes one or more file masks separated by commas
+/* Deletes one or more file masks. Behind the first one, each one is
+   preceeded by its drive number. "end" is behind the last one.
    Limits the reported number of scratched files to 99
    Returns CBM_ERROR_SCRATCHED plus number of scratched files
    Returns only the error but not the number of scratched files
    in case of any errors
 */
-static void fs_delete(char *path, packet_t *packet, bool advanced_wildcards) {
+static void fs_delete(char *path, const char *end, packet_t *packet, bool advanced_wildcards) {
    cbm_errno_t cres = CBM_ERROR_OK;
    uint16_t files_scratched = 0;
-   char *pnext;
 
-   while(path) {
-      pnext = strchr(path, ',');
-      if(pnext) *pnext = 0;
+   while(path < end) {
+      // the next one is behind the zero terminator and the drive.
+      // note: traverse() modifies the path
+      char *next = path + strlen(path) + 2;
       debug_printf("Scratching '%s'...\n", path);
 
       cres = traverse(path,
@@ -778,7 +806,7 @@ static void fs_delete(char *path, packet_t *packet, bool advanced_wildcards) {
 
       if(cres) break;
 
-      path = pnext ? pnext + 1 : NULL;
+      path = next;
    }
 
    if(cres) {

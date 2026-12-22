@@ -355,8 +355,12 @@ for script in $TESTSCRIPTS; do
 		fi;
 	done;
 
-	# start server
+	# optionally prepare the run directory, e.g. create subdirectories
+	if test "x$CUSTOMPRECMD" != "x"; then
+		(cd $TMPDIR; sh -c "$CUSTOMPRECMD");
+	fi
 
+	# start server
 
 	if test "x$DEBUG" = "x"; then
 		############################################
@@ -478,6 +482,18 @@ for script in $TESTSCRIPTS; do
 	#echo "Killing server (pid $SERVERPID)"
 	#kill -TERM $SERVERPID
 
+	# the server ends by itself when the firmware is gone. Wait for it, so that all files are
+	# written before they are compared
+	if test "x$DEBUG" = "x"; then
+		wait $SERVERPID
+		SERVERRC=$?
+		if test $SERVERRC -ne 0; then
+			echo ">>> Server ended with error $SERVERRC" >&5
+			CNT_ERROR=$(($CNT_ERROR+1))
+			R=${R_ERR}
+		fi
+	fi
+
 	if test "x$CUSTOMPOSTCMD" != "x"; then
 		(cd $TMPDIR; sh -c "$CUSTOMPOSTCMD");
 	fi
@@ -529,17 +545,6 @@ for script in $TESTSCRIPTS; do
 		rm -f $TMPDIR/$script;
 	fi
 
-	# the server ends by itself when the firmware is gone
-	if test "x$DEBUG" = "x"; then
-		wait $SERVERPID
-		SERVERRC=$?
-		if test $SERVERRC -ne 0; then
-			echo ">>> Server ended with error $SERVERRC" >&5
-			CNT_ERROR=$(($CNT_ERROR+1))
-			R=${R_ERR}
-		fi
-	fi
-
 	if is_known_failure $script; then
 		if [ "$R" = "${R_ERR}" ]; then
 			R=${R_KNOWN}
@@ -577,6 +582,11 @@ if test $CLEAN -ge 2; then
 	# gzipped test files are unzipped
 	for i in $TESTFILES; do
 		rm -f $TMPDIR/$i;
+	done;
+
+	# directories created in CUSTOMPRECMD
+	for i in $CLEANDIRS; do
+		rm -rf "$TMPDIR/$i";
 	done;
 
         rm -f $TMPDIR/stdout.log  

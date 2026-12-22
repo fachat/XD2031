@@ -33,6 +33,9 @@
 
 #define MAXFILES        16
 
+// Limit the access to the file system to the given directory. Call before cmd_init()
+int cmd_set_limit(const char *path);
+
 void cmd_init();
 void cmd_free();
 

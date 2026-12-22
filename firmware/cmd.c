@@ -82,8 +82,10 @@ int8_t command_execute(uint8_t channel_no, bus_t *bus, errormsg_t *errormsg,
 
 	switch (nameinfo.cmd) {
 		case CMD_INITIALIZE: // If a drive number is given, set the last used drive
-			if (command->command_buffer[1]) {
-		            rtconf->last_used_drive = command->command_buffer[1] - 0x30;
+			// note: "I0" is parsed as a name without a drive, "I0:" is a drive 
+			if (nameinfo.num_files > 0 && nameinfo.file[0].drive == NAMEINFO_UNUSED_DRIVE
+				&& nameinfo.file[0].namelen == 1 && isdigit(nameinfo.file[0].name[0])) {
+				rtconf->last_used_drive = nameinfo.file[0].name[0] - 0x30;
 			}
 			// pass through
 		case CMD_RENAME:

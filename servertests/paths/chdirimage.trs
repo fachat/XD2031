@@ -1,0 +1,171 @@
+init
+
+message change directory into and out of a disk image
+
+# chdir "disk": ok
+send :FS_CHDIR .len 00 00 00 "disk" 00
+expect :FS_REPLY .len 00 00
+
+# write new
+send :FS_OPEN_WR .len 03 00 00 "new" 00
+expect :FS_REPLY .len 03 00
+send :FS_WRITE_EOF .len 03 "NEW"
+expect :FS_REPLY .len 03 00
+send :FS_CLOSE .len 03
+expect :FS_REPLY .len 03 00
+
+# read new
+send :FS_OPEN_RD .len 02 00 00 "new" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "NEW"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "nodir": file not found
+send :FS_CHDIR .len 00 00 00 "nodir" 00
+expect :FS_REPLY .len 00 3e
+
+# read new
+send :FS_OPEN_RD .len 02 00 00 "new" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "NEW"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "..": ok
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+
+# read file1
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read disk/new
+send :FS_OPEN_RD .len 02 00 00 "disk/new" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "NEW"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "disk.d64/../sub": ok
+send :FS_CHDIR .len 00 00 00 "disk.d64/../sub" 00
+expect :FS_REPLY .len 00 00
+
+# read file2
+send :FS_OPEN_RD .len 02 00 00 "file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "/disk": ok
+send :FS_CHDIR .len 00 00 00 "/disk" 00
+expect :FS_REPLY .len 00 00
+
+# read new
+send :FS_OPEN_RD .len 02 00 00 "new" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "NEW"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read ../sub/file2
+send :FS_OPEN_RD .len 02 00 00 "../sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read /file1
+send :FS_OPEN_RD .len 02 00 00 "/file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# copy out of the image: ok
+send :FS_COPY .len 00 00 00 "/sub/copy" 00 00 "new" 00
+expect :FS_REPLY .len 00 00
+
+# read /sub/copy
+send :FS_OPEN_RD .len 02 00 00 "/sub/copy" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "NEW"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# move into an image is not possible: drive not ready
+send :FS_MOVE .len 00 00 00 "x" 00 00 "/file1" 00
+expect :FS_REPLY .len 00 4a
+
+# chdir "/": ok
+send :FS_CHDIR .len 00 00 00 "/" 00
+expect :FS_REPLY .len 00 00
+
+message the image is assigned, so it is the top
+
+# assign: ok
+send :FS_ASSIGN .len 00 00 01 00 00 "disk" 00
+expect :FS_REPLY .len 00 00
+
+# chdir "..": ok
+send :FS_CHDIR .len 00 00 01 ".." 00
+expect :FS_REPLY .len 00 00
+
+# read new
+send :FS_OPEN_RD .len 02 00 01 "new" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "NEW"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "/": ok
+send :FS_CHDIR .len 00 00 01 "/" 00
+expect :FS_REPLY .len 00 00
+
+# read new
+send :FS_OPEN_RD .len 02 00 01 "new" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "NEW"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# "/" is a normal character in the file names of an image
+
+# write /a/../b
+send :FS_OPEN_WR .len 03 00 01 "/a/../b" 00
+expect :FS_REPLY .len 03 00
+send :FS_WRITE_EOF .len 03 "SLASH"
+expect :FS_REPLY .len 03 00
+send :FS_CLOSE .len 03
+expect :FS_REPLY .len 03 00
+
+# read /a/../b
+send :FS_OPEN_RD .len 02 00 01 "/a/../b" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "SLASH"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read new
+send :FS_OPEN_RD .len 02 00 01 "new" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "NEW"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00

@@ -1,0 +1,142 @@
+init
+
+message the run directory given with -R is a hard limit; tests.sh creates files and links to the outside
+
+# read inlink/file2
+send :FS_OPEN_RD .len 02 00 00 "inlink/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "inlink": ok
+send :FS_CHDIR .len 00 00 00 "inlink" 00
+expect :FS_REPLY .len 00 00
+
+# read file2
+send :FS_OPEN_RD .len 02 00 00 "file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# chdir "..": ok
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+
+# read file1
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read ../../outside.txt: 58
+send :FS_OPEN_RD .len 00 00 00 "../../outside.txt" 00
+expect :FS_REPLY .len 00 3a
+
+# read filelink: 58
+send :FS_OPEN_RD .len 00 00 00 "filelink" 00
+expect :FS_REPLY .len 00 3a
+
+# read dirlink/outside.txt: 58
+send :FS_OPEN_RD .len 00 00 00 "dirlink/outside.txt" 00
+expect :FS_REPLY .len 00 3a
+
+# list dirlink/*: 58
+send :FS_OPEN_DR .len 00 00 00 "dirlink/*" 00
+expect :FS_REPLY .len 00 3a
+
+# list ../../*: 58
+send :FS_OPEN_DR .len 00 00 00 "../../*" 00
+expect :FS_REPLY .len 00 3a
+
+# create ../../new: 58
+send :FS_OPEN_WR .len 00 00 00 "../../new" 00
+expect :FS_REPLY .len 00 3a
+
+# overwrite filelink: 58
+send :FS_OPEN_OW .len 00 00 00 "filelink" 00
+expect :FS_REPLY .len 00 3a
+
+# overwrite newlink: 58
+send :FS_OPEN_OW .len 00 00 00 "newlink" 00
+expect :FS_REPLY .len 00 3a
+
+# append filelink: 58
+send :FS_OPEN_AP .len 00 00 00 "filelink" 00
+expect :FS_REPLY .len 00 3a
+
+# mkdir ../../new: 58
+send :FS_MKDIR .len 00 00 00 "../../new" 00
+expect :FS_REPLY .len 00 3a
+
+# mkdir dirlink/new: 58
+send :FS_MKDIR .len 00 00 00 "dirlink/new" 00
+expect :FS_REPLY .len 00 3a
+
+# delete ../../outside.txt: 58
+send :FS_DELETE .len 00 00 00 "../../outside.txt" 00
+expect :FS_REPLY .len 00 3a
+
+# delete dirlink/*: 58
+send :FS_DELETE .len 00 00 00 "dirlink/*" 00
+expect :FS_REPLY .len 00 3a
+
+# rmdir ../../*: 58
+send :FS_RMDIR .len 00 00 00 "../../*" 00
+expect :FS_REPLY .len 00 3a
+
+# chdir dirlink: 58
+send :FS_CHDIR .len 00 00 00 "dirlink" 00
+expect :FS_REPLY .len 00 3a
+
+# chdir /sub/uplink: 58
+send :FS_CHDIR .len 00 00 00 "/sub/uplink" 00
+expect :FS_REPLY .len 00 3a
+
+# assign: 58
+send :FS_ASSIGN .len 00 00 01 00 00 "dirlink" 00
+expect :FS_REPLY .len 00 3a
+
+# assign: 58
+send :FS_ASSIGN .len 00 00 01 00 fe "fs:../" 00
+expect :FS_REPLY .len 00 3a
+
+# copy from: 58
+send :FS_COPY .len 00 00 00 "x" 00 00 "filelink" 00
+expect :FS_REPLY .len 00 3a
+
+# copy to: 58
+send :FS_COPY .len 00 00 00 "dirlink/x" 00 00 "file1" 00
+expect :FS_REPLY .len 00 3a
+
+# move: 58
+send :FS_MOVE .len 00 00 00 "dirlink/x" 00 00 "file1" 00
+expect :FS_REPLY .len 00 3a
+
+# directory with same prefix: 58
+send :FS_CHDIR .len 00 00 00 "prefixlink" 00
+expect :FS_REPLY .len 00 3a
+
+# / is the run directory, not that of the host: ok
+send :FS_OPEN_RD .len 02 00 fe "fs:/tree/file1" 00
+expect :FS_REPLY .len 02 00
+
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# removing the link itself is ok: 1
+send :FS_DELETE .len 00 00 00 "filelink" 00
+expect :FS_REPLY .len 00 01 01
+
+# server still works
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00

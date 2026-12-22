@@ -1,9 +1,3 @@
 # Scripts that are known to fail, one per line with a reason. Remove the line when it is fixed.
 # They are shown as "k" in the summary, or as "p" if they now pass.
 
-f168488-1541.frs	DISK FULL error does not report track and sector
-f168488-1571.frs	DISK FULL error does not report track and sector
-f168488-8050.frs	DISK FULL error does not report track and sector
-f168488-1001.frs	DISK FULL error does not report track and sector
-trel1-4040.frs	different file type mismatch errors when opening REL files
-trel1-1001.frs	different file type mismatch errors when opening REL files

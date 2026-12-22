@@ -43,8 +43,8 @@ On the Commodore BASIC 4 PET you can now for example use
 
 	DIRECTORY
 
-to display the contents of drive 0.  On drive 1 you can find the tools 
-described below.
+to display the contents of all assigned drives, or "DIRECTORY D0" for drive 0 only.
+On drive 1 you can find the tools described below.
 
 
 What does it not do
@@ -87,6 +87,13 @@ In the following the drive is almost always optional,
 then the last used drive is taken.
 
 
+DIRECTORY
+
+	LOAD"$1",8	loads the directory of drive 1
+	LOAD"$",8	loads the directories of all assigned drives into a
+			single listing, starting with the drive used last
+	LOAD"$:*",8	loads the directory of the drive used last
+
 
 RENAME
 
@@ -104,9 +111,15 @@ To delete a file, send the command:
 for example
 	S:file1
 	S0:files*
-	S1:foo,ba?x
+	S1:foo,:ba?x
 The '?' replaces a single character (wildcard), the '*' ignores all
 further characters. The drive is optional again.
+
+Take care when you give more than one name. As with the original dual drives,
+a further name without a drive is deleted on ALL assigned drives! A colon 
+without a drive means the drive of the name before:
+	S1:foo,:bar	deletes foo and bar on drive 1
+	S1:foo,bar	deletes foo on drive 1, and bar on all drives
 
 
 COPY
@@ -130,8 +143,16 @@ You can change the directory in a drive by sending
 	CD<drive>:<new_directory>
 for example
 	CD0:subdir
-The drive is optional, but the directory is changed on the drive
-only.
+The directory is changed on the given drive only.
+
+The new directory can be a path like "games/disk1". A disk image is
+handled as a directory. Special directories are
+	CD0:..		go to the parent directory. This also leaves a 
+			disk image. It does not go above the directory 
+			(or disk image) that has been assigned to the drive
+	CD0:/		go to the directory that has been assigned to the drive
+These can be used in other commands as well, for example
+	LOAD"0:../file",8
 
 
 MD / MKDIR

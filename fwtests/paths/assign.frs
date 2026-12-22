@@ -1,0 +1,159 @@
+
+message assign drives relative to other drives
+
+# I0
+atn 28 6f
+send "I0" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# A1:=0:SUB
+atn 28 6f
+send "A1:=0:SUB" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load 1:FILE2
+atn 28 f0
+send "1:FILE2"
+atn 3f
+atn 48 60
+recv "FILE2"
+atn 5f
+atn 28 e0 3f
+
+# CD1:DEEP
+atn 28 6f
+send "CD1:DEEP" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load 1:FILE3
+atn 28 f0
+send "1:FILE3"
+atn 3f
+atn 48 60
+recv "FILE3"
+atn 5f
+atn 28 e0 3f
+
+# is relative to the current directory of drive 1
+# A2:=1:..
+atn 28 6f
+send "A2:=1:.." 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load 0:FILE1
+atn 28 f0
+send "0:FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# commands use the given drive, and not the one used last
+# MD1:NEW
+atn 28 6f
+send "MD1:NEW" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# save 1:NEW/X
+atn 28 f1
+send "1:NEW/X"
+atn 3f
+atn 28 61
+send "NEWFILE"
+atn 3f
+atn 28 e1 3f
+
+# load 0:SUB/DEEP/NEW/X
+atn 28 f0
+send "0:SUB/DEEP/NEW/X"
+atn 3f
+atn 48 60
+recv "NEWFILE"
+atn 5f
+atn 28 e0 3f
+
+# S1:NEW/X
+atn 28 6f
+send "S1:NEW/X" 0d
+atn 3f
+atn 48 6f
+recv "01, FILES SCRATCHED,01,00" 0d
+atn 5f
+
+# RD1:NEW
+atn 28 6f
+send "RD1:NEW" 0d
+atn 3f
+atn 48 6f
+recv "01, FILES SCRATCHED,01,00" 0d
+atn 5f
+
+# assign an image, and replace it again
+# A1:=0:DISK.D64
+atn 28 6f
+send "A1:=0:DISK.D64" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# save 1:IMGFILE
+atn 28 f1
+send "1:IMGFILE"
+atn 3f
+atn 28 61
+send "IMAGE"
+atn 3f
+atn 28 e1 3f
+
+# load 1:IMGFILE
+atn 28 f0
+send "1:IMGFILE"
+atn 3f
+atn 48 60
+recv "IMAGE"
+atn 5f
+atn 28 e0 3f
+
+# A1:=0:SUB
+atn 28 6f
+send "A1:=0:SUB" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load 1:FILE2
+atn 28 f0
+send "1:FILE2"
+atn 3f
+atn 48 60
+recv "FILE2"
+atn 5f
+atn 28 e0 3f
+
+# open 5:FILE1: 74,DRIVE NOT READY,00,00
+atn 28 f2
+send "5:FILE1"
+atn 3f
+atn 48 6f
+recv "74,DRIVE NOT READY,00,00" 0d
+atn 5f
+atn 28 e2 3f
+

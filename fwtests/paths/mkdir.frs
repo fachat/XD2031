@@ -1,0 +1,85 @@
+
+message create and remove directories
+
+# I0: 00, OK,00,00
+atn 28 6f
+send "I0" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# MD0:SUB/NEW: 00, OK,00,00
+atn 28 6f
+send "MD0:SUB/NEW" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# CD0:SUB/NEW: 00, OK,00,00
+atn 28 6f
+send "CD0:SUB/NEW" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# save 0:FILE4
+atn 28 f1
+send "0:FILE4"
+atn 3f
+atn 28 61
+send "FILE4"
+atn 3f
+atn 28 e1 3f
+
+# load FILE4
+atn 28 f0
+send "FILE4"
+atn 3f
+atn 48 60
+recv "FILE4"
+atn 5f
+atn 28 e0 3f
+
+# CD0:/: 00, OK,00,00
+atn 28 6f
+send "CD0:/" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load 0:SUB/NEW/FILE4
+atn 28 f0
+send "0:SUB/NEW/FILE4"
+atn 3f
+atn 48 60
+recv "FILE4"
+atn 5f
+atn 28 e0 3f
+
+# S0:SUB/NEW/FILE4: 01, FILES SCRATCHED,01,00
+atn 28 6f
+send "S0:SUB/NEW/FILE4" 0d
+atn 3f
+atn 48 6f
+recv "01, FILES SCRATCHED,01,00" 0d
+atn 5f
+
+# RD0:SUB/NEW: 01, FILES SCRATCHED,01,00
+atn 28 6f
+send "RD0:SUB/NEW" 0d
+atn 3f
+atn 48 6f
+recv "01, FILES SCRATCHED,01,00" 0d
+atn 5f
+
+# CD0:SUB/NEW: 62, FILE NOT FOUND,00,00
+atn 28 6f
+send "CD0:SUB/NEW" 0d
+atn 3f
+atn 48 6f
+recv "62, FILE NOT FOUND,00,00" 0d
+atn 5f

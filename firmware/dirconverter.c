@@ -66,7 +66,10 @@ uint16_t get_lineno(uint8_t type, uint8_t attribs, uint8_t drive, uint8_t *inp) 
 	uint16_t lineno = 0;
 
 	if (type == FS_DIR_MOD_NAM || type == FS_DIR_MOD_NAS) {
-		lineno = drive;
+		// the drive number is given by the provider, as a listing can include
+		// the directories of more than one drive
+		(void) drive;
+		lineno = inp[FS_DIR_LEN];
 	} else {
 		uint16_t in[4];
 		uint16_t tmp[4];
@@ -230,7 +233,14 @@ int8_t directory_converter(endpoint_t *ep, packet_t *p, uint8_t drive) {
 		if (type == FS_DIR_MOD_NAM || type == FS_DIR_MOD_NAS) {
 			// file name entry
 			outp = append(asciiconv, outp, IN_ROM_STR(SW_NAME_LOWER));
-		} else {
+		}
+
+		if (type == FS_DIR_MOD_NAS) {
+			// the original drives have two more spaces in the second header
+			*outp = ' '; outp++;
+			*outp = ' '; outp++;
+		} else
+		if (type != FS_DIR_MOD_NAM) {
 
 			// fill up with spaces, at least one space behind filename
 			while (i < FS_DIR_NAME + 16 + 1) {
@@ -269,6 +279,10 @@ int8_t directory_converter(endpoint_t *ep, packet_t *p, uint8_t drive) {
 		if (type != FS_DIR_MOD_FRS) {
 			*outp = 0; outp++; 	// BASIC end marker (zero link address)
 			*outp = 0; outp++; 	// BASIC end marker (zero link address)
+		} else {
+			// all lines have the same length on the original drives
+			*outp = ' '; outp++;
+			*outp = ' '; outp++;
 		}
 	}
 

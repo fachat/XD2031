@@ -38,6 +38,7 @@
 #include "provider.h"
 #include "drives.h"
 #include "handler.h"
+#include "resolver.h"
 
 static int resolve_scan_int(file_t *dir, drive_and_name_t *pattern, int num_pattern, bool fixpattern, 
 		charset_t outcset, bool isdirscan, direntry_t **outde, int *rdflag);
@@ -121,11 +122,11 @@ int resolve_endpoint(drive_and_name_t *dname, charset_t cset, int privileged, en
 
         log_debug("Trying to resolve drive %d with name '%s'\n", dname->drive, dname->drivename);
 
-	// NOTE: cdpath not yet used!
 	drive_t *ept = drive_find(dname->drive);
 
 	if (ept != NULL) {
-		*outep = ept->ep;
+		// Note: resolve_path() handles paths that do not start in the current directory
+		*outep = drive_current(ept);
 		return CBM_ERROR_OK;
 	}
 	return CBM_ERROR_DRIVE_NOT_READY;
@@ -141,6 +142,31 @@ int resolve_root(endpoint_t *ep, file_t **outdir) {
 	*outdir = (ep == NULL) ? NULL : endpoint_root(ep);
 
 	return (*outdir != NULL) ? CBM_ERROR_OK : CBM_ERROR_DRIVE_NOT_READY;
+}
+
+endpoint_t *resolve_start(endpoint_t *ep, drive_and_name_t *dname, bool isdir) {
+
+	drive_t *drv = (dname->drive < MAX_NUMBER_OF_ENDPOINTS) ? drive_find(dname->drive) : NULL;
+
+	if (drv == NULL || drive_current(drv) != ep) {
+		// The endpoint may have been taken over from the name before.
+		// There is none for temporary endpoints like "ftp:"
+		drv = drive_find_by_endpoint(ep);
+	}
+	if (drv == NULL || dname->name == NULL) {
+		return ep;
+	}
+	return drive_path_start(drv, (const char**) &dname->name, isdir);
+}
+
+int resolve_path(endpoint_t *ep, drive_and_name_t *dname, charset_t cset, file_t **outdir) {
+
+	int rv = resolve_root(resolve_start(ep, dname, false), outdir);
+
+	if (rv == CBM_ERROR_OK) {
+		rv = resolve_dir((const char**) &dname->name, cset, outdir);
+	}
+	return rv;
 }
 
 /**

@@ -50,6 +50,22 @@ int resolve_endpoint(drive_and_name_t *dname, charset_t cset, int privileged, en
 int resolve_root(endpoint_t *ep, file_t **outdir);
 
 /**
+ * Get the endpoint where the path in dname starts. This is the given endpoint as returned from 
+ * resolve_endpoint(), i.e. the current directory of a drive, unless the path starts with "/"
+ * or "../". The name in dname is moved behind these. See drive_path_start().
+ */
+endpoint_t *resolve_start(endpoint_t *ep, drive_and_name_t *dname, bool isdir);
+
+/**
+ * Open the directory that contains the file (pattern) given in dname. This is what all commands use: 
+ * it combines resolve_start(), resolve_root(), and resolve_dir().
+ * On return the name in dname only has the file name (pattern).
+ *
+ * If *outdir is not NULL on return, the caller has to close it - even if there was an error.
+ */
+int resolve_path(endpoint_t *ep, drive_and_name_t *dname, charset_t cset, file_t **outdir);
+
+/**
  * resolve a given file-path (pattern) from the start directory (given in inoutdir),
  * to the final directory (returned in inoutdir)
  * and the filename rest of the given file-path (returned in pattern)

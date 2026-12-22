@@ -1,15 +1,3 @@
 # Scripts that are known to fail, one per line with a reason. Remove the line when it is fixed.
 # They are shown as "k" in the summary, or as "p" if they now pass.
 
-blkrw1-4040.frs	NO CHANNEL on direct channels; failed already in Feb 2021
-blkrw1-1001.frs	NO CHANNEL on direct channels; failed already in Feb 2021
-blkrw8-4040.frs	NO CHANNEL on direct channels; failed already in Feb 2021
-blkrw8-1001.frs	NO CHANNEL on direct channels; failed already in Feb 2021
-block1-4040.frs	NO CHANNEL on direct channels; failed already in Feb 2021
-block1-1001.frs	NO CHANNEL on direct channels; failed already in Feb 2021
-block8-4040.frs	NO CHANNEL on direct channels; failed already in Feb 2021
-block8-1001.frs	NO CHANNEL on direct channels; failed already in Feb 2021
-block9-4040.frs	NO CHANNEL on direct channels; failed already in Feb 2021
-block9-1001.frs	NO CHANNEL on direct channels; failed already in Feb 2021
-u1test-4040.frs	NO CHANNEL on direct channels; failed already in Feb 2021
-u1test-1001.frs	NO CHANNEL on direct channels; failed already in Feb 2021

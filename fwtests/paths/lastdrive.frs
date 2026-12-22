@@ -1,0 +1,126 @@
+
+message the drive used last is used for names without a drive
+
+# I0
+atn 28 6f
+send "I0" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# A1:=0:SUB
+atn 28 6f
+send "A1:=0:SUB" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# the assign above has used drive 1
+# load 0:FILE1
+atn 28 f0
+send "0:FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# load FILE1
+atn 28 f0
+send "FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# a directory sets it
+atn 28 f0
+send "$1"
+atn 3f
+atn 28 e0 3f
+
+# load FILE2
+atn 28 f0
+send "FILE2"
+atn 3f
+atn 48 60
+recv "FILE2"
+atn 5f
+atn 28 e0 3f
+
+# a file
+# load 0:FILE1
+atn 28 f0
+send "0:FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# load FILE1
+atn 28 f0
+send "FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# a command
+# CD1:DEEP
+atn 28 6f
+send "CD1:DEEP" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE3
+atn 28 f0
+send "FILE3"
+atn 3f
+atn 48 60
+recv "FILE3"
+atn 5f
+atn 28 e0 3f
+
+# initialize
+# I0
+atn 28 6f
+send "I0" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE1
+atn 28 f0
+send "FILE1"
+atn 3f
+atn 48 60
+recv "FILE1"
+atn 5f
+atn 28 e0 3f
+
+# with the long name of the command
+# INITIALIZE1
+atn 28 6f
+send "INITIALIZE1" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# load FILE3
+atn 28 f0
+send "FILE3"
+atn 3f
+atn 48 60
+recv "FILE3"
+atn 5f
+atn 28 e0 3f
+

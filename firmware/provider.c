@@ -210,6 +210,11 @@ endpoint_t* provider_lookup(uint8_t drive, const char *name) {
 	return &default_provider;
 }
 
+// check if the endpoint is the default, i.e. the server
+uint8_t provider_is_default(const endpoint_t *ep) {
+	return ep == &default_provider;
+}
+
 uint8_t provider_register(const char *name, const provider_t *provider) {
 
 #ifdef DEBUG_PROVIDER

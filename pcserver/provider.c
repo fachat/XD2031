@@ -94,10 +94,16 @@ static const char* name_from_provider(const void *entry) {
 //------------------------------------------------------------------------------------
 /**
  * resolve the path in to_addr starting from the root of the given endpoint, and
- * convert the directory found there into a new endpoint (or a re-used one)
+ * convert the directory found there into a new endpoint (or a re-used one).
+ * With an empty path this is the given endpoint itself.
  */
 static int provider_path_to_endpoint(endpoint_t *start, drive_and_name_t *to_addr, charset_t cset, 
 				endpoint_t **newep) {
+
+	if (strlen((char*)to_addr->name) == 0) {
+		*newep = start;
+		return CBM_ERROR_OK;
+	}
 
 	file_t *parentdir = NULL;
 	file_t *dir = NULL;
@@ -174,7 +180,10 @@ int provider_assign(int drive, drive_and_name_t *to_addr, charset_t cset, int fr
 
 	    if (strlen((char*)to_addr->name) > 0) {
 
-		err = provider_path_to_endpoint(target, to_addr, cset, &newep);
+		// the path can be relative to the current directory of another drive
+		endpoint_t *start = resolve_start(target, to_addr, true);
+
+		err = provider_path_to_endpoint(start, to_addr, cset, &newep);
 		
 		provider_cleanup(target);
 	    } else {
@@ -194,10 +203,16 @@ int provider_assign(int drive, drive_and_name_t *to_addr, charset_t cset, int fr
 }
 
 void provider_cleanup(endpoint_t *ep) {
-	if (ep->is_temporary && !ep->is_assigned) {
-		log_debug("Freeing temporary endpoint %p\n", ep);
-		provider_t *prevprov = ep->ptype;
-		prevprov->freeep(ep);
+	if (ep != NULL && ep->is_temporary && !ep->is_assigned) {
+		if (reg_size(&ep->files) > 0) {
+			// There still is an open file. The provider frees the endpoint
+			// when the last file is closed and it is not temporary anymore.
+			ep->is_temporary = 0;
+		} else {
+			log_debug("Freeing temporary endpoint %p\n", ep);
+			provider_t *prevprov = ep->ptype;
+			prevprov->freeep(ep);
+		}
 	}
 }
 
@@ -255,13 +270,76 @@ int provider_chdir(int drive, drive_and_name_t *to_addr, charset_t cset) {
 		return CBM_ERROR_DRIVE_NOT_READY;
 	}
 
-	endpoint_t *newep = NULL;
+	// The new directory stack. Only replaces the one in the drive when all went well.
+	endpoint_t *stack[MAX_CD_DEPTH];
+	int depth = drv->cddepth;
+	for (int i = 0; i < depth; i++) {
+		stack[i] = drv->cdstack[i];
+		stack[i]->is_assigned++;
+	}
 
-	int err = provider_path_to_endpoint(drv->ep, to_addr, cset, &newep);
+	int err = CBM_ERROR_OK;
+	char *path = mem_alloc_str2((const char*) to_addr->name, "chdir_path");
+	char *p = path;
+
+	if (*p == '/') {
+		// back to the assigned directory
+		while (depth > 0) {
+			depth--;
+			stack[depth]->ptype->freeep(stack[depth]);
+		}
+	}
+
+	// go through the path one by one, so each directory gets onto the stack
+	while (err == CBM_ERROR_OK && *p != 0) {
+
+		endpoint_t *current = (depth > 0) ? stack[depth - 1] : drv->ep;
+
+		// find end of path part
+		char *end = strchr(p, '/');
+		if (end != NULL) {
+			*end = 0;
+		}
+
+		if (p[0] == 0 || !strcmp(p, ".")) {
+			// stay where we are
+		} else
+		if (!strcmp(p, "..")) {
+			// never go above the assigned directory
+			if (depth > 0) {
+				depth--;
+				current->ptype->freeep(current);
+			}
+		} else
+		if (depth >= MAX_CD_DEPTH) {
+			log_error("Too many directory levels\n");
+			err = CBM_ERROR_DIR_ERROR;
+		} else {
+			endpoint_t *newep = NULL;
+			drive_and_name_t name;
+			drive_and_name_init(&name);
+			name.name = (uint8_t*) p;
+
+			err = provider_path_to_endpoint(current, &name, cset, &newep);
+
+			if (err == CBM_ERROR_OK) {
+				newep->is_assigned++;
+				stack[depth++] = newep;
+			}
+		}
+		p = (end != NULL) ? end + 1 : p + strlen(p);
+	}
 
 	if (err == CBM_ERROR_OK) {
-		provider_reassign(drive, newep);
+		drive_set_cdstack(drv, stack, depth);
+	} else {
+		while (depth > 0) {
+			depth--;
+			stack[depth]->ptype->freeep(stack[depth]);
+		}
 	}
+	mem_free(path);
+
 	return err;
 }
 

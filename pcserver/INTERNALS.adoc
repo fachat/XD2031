@@ -101,13 +101,19 @@ struct.
 The typical resolver process works as follows:
 
 1. resolve_endpoint() to get an endpoint_t
-2. endpoint_root() to get the root directory (file_t) of that endpoint
-3. resolve_dir() to get the directory (file_t) based on the given path
-4. resolve_scan() to get the actual files and/or do appropriate actions. 
+2. resolve_path() to get the directory (file_t) that contains the requested file. This is done by
+	a. resolve_start() to handle paths that start with "/" or "../", see <<Drives and CD>>
+	b. resolve_root() to get the root directory (file_t) of the endpoint
+	c. resolve_dir() to get the directory (file_t) based on the given path
+3. resolve_scan() to get the actual files and/or do appropriate actions. 
 
 resolve_scan() can be called multiple times, each returning the next matching directory entry.
 Each directory entry is matched against potentially multiple matching patterns given to resolve_scan.
 Alternatively, for FS_OPEN_* and FS_MKDIR, resolve_open() combines some common code.
+
+The directory returned by resolve_path() must be closed by the caller, even if there was an error. 
+On the way, resolve_dir() closes each directory it leaves. Directory entries must be released 
+before their directory is closed, as they may be part of it.
 
 === Special Effects
 
@@ -120,6 +126,39 @@ The are a number of special features that should be discussed separately.
 
 
 ==== Assigning a Drive
+
+When assigning a drive, the given directory or disk image is converted into an endpoint, that
+is then stored in the drive (drive_t).
+
+[[Drives and CD]]
+==== Drives and CD
+
+When changing into a subdirectory or disk image with CD, this is converted into an endpoint as well, and 
+put on the directory stack of the drive. The current directory is the topmost entry. If the stack is
+empty, it is what has been assigned.
+
+----
+	A0:=fs:/home/me/cbm	assigned: /home/me/cbm		stack: (empty)
+	CD0:games		assigned: /home/me/cbm		stack: games
+	CD0:disk1		assigned: /home/me/cbm		stack: games, disk1.d64
+	CD0:..			assigned: /home/me/cbm		stack: games
+----
+
+- "CD .." removes the last entry from the stack. So this leaves a disk image the same way as a 
+  directory. As the assigned endpoint is not on the stack, it is not possible to go above it.
+- "CD /" clears the stack, so goes back to the assigned directory
+- if any part of a path can not be found, the stack stays as it was
+
+Paths in other commands (e.g. LOAD"../file",8) can also start with "../" or "/". These are looked up in the 
+stack, but without modifying it. If there are more "../" than entries in the stack, the rest is 
+left to the provider, so for the file system this leads outside of the assigned directory.
+"/" and ".." have no special meaning if a disk image is assigned, as they are allowed in file names there.
+
+==== Limiting the file system access
+
+With the '-R' option the file system provider only accepts files in and below the given directory. This
+is checked in path_is_allowed() with the real path, i.e. after following all symlinks, 
+each time a file or directory is opened or created. Without '-R' there is no limit.
 
 ==== Multiple match patterns
 
@@ -135,7 +174,17 @@ to scratch files on multiple drives at the same time.
 To achieve this, in the resolve_scan() method, all the matching patterns are checked
 against the directory entry that has been read. 
 
-TODO: currently only a single drive (that of the first pattern) is checked.
+A directory (cmd_open_dir()) is read from one drive after the other. drive_scan_next() opens the 
+next drive that is matched by one of the patterns, and selects the patterns for it. A pattern 
+without a drive is used for all assigned drives. The drive in the first pattern is listed first. For 
+a LOAD"$" the firmware sends the pattern twice, first with the last drive used, then without a drive.
+For the Commodore this is a single BASIC program. So only the first header is sent as FS_DIR_MOD_NAM, 
+those of further drives as FS_DIR_MOD_NAS (without a load address). Only the last line is sent 
+as FS_DIR_MOD_FRE, those before as FS_DIR_MOD_FRS (without the end of the program).
+
+A scratch takes one name after the other. As in CBM DOS, the first name uses the last drive if none is
+given, but further names without a drive are scratched on all assigned drives. In all other commands 
+they use the drive of the name before.
 
 ==== File type wrapping
 

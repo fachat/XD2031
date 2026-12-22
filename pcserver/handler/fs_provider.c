@@ -121,9 +121,7 @@ typedef struct {
 	// derived from endpoint_t
 	endpoint_t	 	base;
 	// payload
-	endpoint_t		*mount;				// mount endpoint; NULL for root
-	char			*basepath;			// malloc'd base path
-	char			*curpath;			// malloc'd current path
+	char			*path;				// malloc'd real path of the root directory
 } fs_endpoint_t;
 
 
@@ -132,9 +130,7 @@ static void endpoint_init(const type_t *t, void *obj) {
 	fs_endpoint_t *fsep = (fs_endpoint_t*)obj;
 	reg_init(&(fsep->base.files), "fs_endpoint_files", 16);
 
-	fsep->basepath = NULL;
-	fsep->curpath = NULL;
-	fsep->mount = NULL;
+	fsep->path = NULL;
 
 	fsep->base.ptype = &fs_provider;
 
@@ -166,40 +162,76 @@ static type_t record_type = {
 
 static int expand_relfile(File *file, long cursize, long curpos);
 static size_t file_get_size(FILE *fp);
+static char *safe_dirname (const char *path);
 
 
 
-static fs_endpoint_t *create_home_ep() {
-	// ---------------------
-	// root endpoint for non-parent resolves
+// If set, this is the real path of the directory that must not be left, not even using symlinks.
+static char *fs_limit = NULL;
 
-	// alloc and init a new endpoint struct
-	fs_endpoint_t *fsep = mem_alloc(&endpoint_type);
+int fs_provider_set_limit(const char *path) {
 
-	// mallocs a buffer and stores the canonical real path in it
-	// might get into os.c (Linux (m)allocates the buffer automatically in the right size)
-	fsep->basepath = getcwd(NULL, 0);
+	free(fs_limit);
+	fs_limit = os_realpath(path);
 
-	// copy into current path
-	fsep->curpath = mem_alloc_str2(fsep->basepath, "fs_home_ep_path");
-	fsep->base.is_assigned++;
-
-	return fsep;
+	return (fs_limit != NULL) ? CBM_ERROR_OK : CBM_ERROR_DIR_NOT_FOUND;
 }
 
-static fs_endpoint_t *create_root_ep() {
-	// ---------------------
-	// root endpoint for non-parent resolves
+/**
+ * check if a path is allowed, i.e. it is not outside of the limit when all symlinks
+ * are followed.
+ */
+static bool path_is_allowed(const char *path) {
 
-	// alloc and init a new endpoint struct
+	if (fs_limit == NULL) {
+		return true;
+	}
+
+	char *real = os_realpath(path);
+	if (real == NULL) {
+#ifndef _WIN32
+		struct stat st;
+		if (lstat(path, &st) == 0) {
+			// It is there, but can not be followed, e.g. a symlink to something that 
+			// does not exist. Creating a file with that name could then create one outside
+			log_error("Can not follow '%s'\n", path);
+			return false;
+		}
+#endif
+		// does not exist (yet), so check where it would be created
+		char *dir = safe_dirname(path);
+		real = os_realpath(dir);
+		mem_free(dir);
+		if (real == NULL) {
+			// no directory either, so any operation on it will fail
+			return true;
+		}
+	}
+
+	// need to compare full path parts, i.e. "/run" does not contain "/runner"
+	size_t len = strlen(fs_limit);
+	bool allowed = !strncmp(real, fs_limit, len) 
+			&& (real[len] == 0 || real[len] == dir_separator_char() || fs_limit[len-1] == dir_separator_char());
+
+	if (!allowed) {
+		log_error("Path '%s' is outside of '%s'\n", path, fs_limit);
+	}
+	free(real);
+	return allowed;
+}
+
+// create an endpoint for the given directory
+static fs_endpoint_t *create_ep(const char *path) {
+
+	// malloc'd
+	char *real = os_realpath(path);
+	if (real == NULL) {
+		log_errno("Unable to get real path for '%s'", path);
+		return NULL;
+	}
+
 	fs_endpoint_t *fsep = mem_alloc(&endpoint_type);
-
-	// malloc the root path "/"
-	fsep->basepath = strdup(dir_separator_string());
-
-	// copy into current path
-	fsep->curpath = mem_alloc_str2(fsep->basepath, "fs_root_ep_path");
-	fsep->base.is_assigned++;
+	fsep->path = real;
 
 	return fsep;
 }
@@ -220,17 +252,15 @@ static void fsp_free_ep(registry_t *reg, void *en) {
 
 	reg_free(&(fep->base.files), fsp_free_file);
 
-	if (fep->basepath) {
-		free(fep->basepath);
-	}
-	if (fep->curpath) {
-		mem_free(fep->curpath);
-	}
+	free(fep->path);
 	mem_free(fep);
 }
 
 static void fsp_end() {
 	reg_free(&endpoints, fsp_free_ep);
+
+	free(fs_limit);
+	fs_limit = NULL;
 }
 
 static void fsp_init() {
@@ -312,6 +342,7 @@ static int close_fd(File *file) {
 
 	mem_free(file);
 
+	// see provider_cleanup() for temporary endpoints
 	if (!ep->is_temporary && ep->is_assigned == 0 && reg_size(&(ep->files)) == 0) {
 		// the drive has been re-assigned (e.g. with CD) while the file was still open
 		fsp_free(ep);
@@ -336,10 +367,8 @@ static void fsp_free(endpoint_t *ep) {
 
 	reg_remove(&endpoints, cep);
 
-	// basepath is malloc'd
-	free(cep->basepath);
-	// others are mem_alloc'd
-	mem_free(cep->curpath);
+	// is malloc'd
+	free(cep->path);
 	reg_free(&ep->files, NULL);
         mem_free(ep);
 }
@@ -355,72 +384,60 @@ static void fsp_ep_free(endpoint_t *ep) {
 	}
 }
 
-#if 0
-static endpoint_t *fsp_new(endpoint_t *parent, const char *path, charset_t cset, int from_cmdline) {
-
-	(void) cset;
-
-	char *new_assign_path = NULL;
-
-	log_debug("fsp_new(parent=%p, path=%s\n", parent, path);
-
-	if((path == NULL) || (*path == 0)) {
-		log_error("Empty path for assign\n");
-		return NULL;
-	}
-
-	if (parent != NULL && parent->ptype != &fs_provider) {
-		log_error("Parent is not file system (but %s)\n", parent->ptype->name);
-		return NULL;
-	}
-
-	endpoint_t *parentep = parent;
-
-	// when no parent given (i.e. path without base), use root endpoint as base
-	if (parentep == NULL) {
-		parentep = fs_root_endpoint(path, &new_assign_path, from_cmdline);
-	}
-
-
-	if (new_assign_path != NULL) {
-		// use handler_resolve_file with resolve_path and wrap into endpoint
-		endpoint_t *assign_ep = NULL;
-		int err = -1; //handler_resolve_assign(parentep, &assign_ep, new_assign_path, cset);
-		mem_free(new_assign_path);
-		if (err != CBM_ERROR_OK || assign_ep == NULL) {
-			log_error("resolve path returned err=%d, p=%p\n", err, assign_ep);
-			return NULL;
-		}
-		return assign_ep;
-		
-	}
-
-	return parentep;
-}
-#endif
-
 static endpoint_t *fsp_temp2(char **path, charset_t cset, int privileged) {
 
 	(void) cset;
 
-	log_debug("fsp_new(path=%s\n", *path);
+	log_debug("fsp_temp2(path=%s)\n", *path);
 
-	if((path == NULL) || (*path == 0)) {
+	if((path == NULL) || (**path == 0)) {
 		log_error("Empty path for assign\n");
 		return NULL;
 	}
 
-	fs_endpoint_t *parentep = NULL;
+	fs_endpoint_t *fsep = NULL;
 
-	// use root endpoint as base if privileged and absolute path, use home otherwise
-	parentep = (privileged && (**path == '/')) ? create_root_ep() : create_home_ep();
+	if (**path != '/') {
+		// relative to the run directory
+		return (endpoint_t*) create_ep(".");
+	}
+
+	if (!privileged) {
+		// "/" is the run directory
+		fsep = create_ep(".");
+	} else
+	if (fs_limit == NULL) {
+		// "/" is the root of the host file system
+		fsep = create_ep(dir_separator_string());
+	} else {
+		// "/" is the root of the host file system, but we may only use what is below the limit.
+		// So start with the directory that contains what is given in the path
+		char *dir = mem_alloc_str2(*path, "fs_temp_dir");
+		char *last = strrchr(dir, '/');
+		int len = last - dir + 1;
+		dir[(last == dir) ? 1 : len - 1] = 0;
+
+		// the path itself may be the limit
+		if (path_is_allowed(*path) && os_path_is_dir(*path)) {
+			fsep = create_ep(*path);
+			len = strlen(*path);
+		} else
+		if (path_is_allowed(dir)) {
+			fsep = create_ep(dir);
+		} else {
+			log_error("Can not assign '%s', as it is outside of the run directory given with -R\n", *path);
+		}
+		mem_free(dir);
+		*path += len;
+		return (endpoint_t*) fsep;
+	}
 
 	// skip leading "/"
-	if (**path == '/') {
+	while (**path == '/') {
 		(*path)++;
 	}
 
-	return (endpoint_t*) parentep;
+	return (endpoint_t*) fsep;
 }
 
 
@@ -435,42 +452,15 @@ static int fsp_to_endpoint(file_t *file, endpoint_t **outep) {
         }
 
 	File *fp = (File*) file;
-	fs_endpoint_t *parentep = (fs_endpoint_t*) file->endpoint;
-	// get to the actual mount point to check for the right basepath
-	while (parentep->mount) {
-		parentep = (fs_endpoint_t*) parentep->mount;
+
+	if (!path_is_allowed(fp->ospath)) {
+		return CBM_ERROR_NO_PERMISSION;
 	}
 
-	// basepath is real malloc'd, not mem_alloc_*'d
-	char *basepath = os_realpath(fp->ospath);
-	if (basepath == NULL) {
-		log_errno("Unable to get real path for '%s'", fp->ospath);
+	fs_endpoint_t *fsep = create_ep(fp->ospath);
+	if (fsep == NULL) {
 		return CBM_ERROR_DIR_NOT_FOUND;
 	}
-
-	// alloc and init a new endpoint struct
-	fs_endpoint_t *fsep = mem_alloc(&endpoint_type);
-
-	// mallocs a buffer and stores the canonical real path in it
-	fsep->basepath = basepath;
-
-	if (parentep != NULL) {
-		// if we have a parent, make sure we do not
-		// escape the parent container, i.e. basepath
-		if (strstr(fsep->basepath, parentep->basepath) != fsep->basepath) {
-			// the parent base path is not at the start of the new base path
-			// so we throw an error
-			log_error("ASSIGN broke out of container (%s), was trying %s\n",
-				parentep->basepath, fsep->basepath);
-			fsp_free((endpoint_t*)fsep);
-
-			return CBM_ERROR_FAULT;
-		}
-	}
-
-	// copy into current path
-	fsep->curpath = mem_alloc_str2(fsep->basepath, "fs_curpath");
-	fsep->mount = (endpoint_t*) parentep;
 
 	// free resources
 	close_fd(fp);
@@ -527,70 +517,6 @@ static char *safe_dirname (const char *path) {
 	mem_free(pathc);
 	return mem_dirname;
 }
-
-
-static int path_under_base(const char *path, const char *base) {
-/*
- * Return
- * -3 if malloc() failed
- * -2 if realpath(path) failed
- * -1 if realpath(base) failed
- *  0 if it is
- *  1 if it is not
- */
-	int res = 1;
-	char *base_realpathc = NULL;
-	char *base_dirc = NULL;
-	char *path_dname = NULL;
-	char *path_realpathc = NULL;
-
-	if(!base) return -1;
-	if(!path) return -2;
-
-	base_realpathc = os_realpath(base);
-	if(!base_realpathc) {
-		res = -1;
-		log_error("Unable to get real path for '%s'\n", base);
-		goto exit;
-	}
-	base_dirc = mem_alloc_c_str(strlen(base_realpathc) + 2, "base realpath/");
-	if(!base_dirc) {
-		res = -3;
-		goto exit;
-	}
-	strcpy(base_dirc, base_realpathc);
-	strcat(base_dirc, dir_separator_string());
-
-	path_realpathc = os_realpath(path);
-	if(!path_realpathc) {
-		path_dname = safe_dirname(path);
-		path_realpathc = os_realpath(path_dname);
-	}
-	if(!path_realpathc) {
-		log_error("Unable to get real path for '%s'\n", path);
-		res = -2;
-		goto exit;
-	}
-	path_realpathc = realloc(path_realpathc, strlen(path_realpathc) + 2);	// don't forget the null
-	if(!path_realpathc) return -3;
-	strcat(path_realpathc, dir_separator_string());
-
-	log_debug("Check that path '%s' is under '%s'\n", path_realpathc, base_dirc);
-	if(strstr(path_realpathc, base_dirc) == path_realpathc) {
-		res = 0;
-	} else {
-		log_error("Path '%s' is not in base dir '%s'\n", path_realpathc, base_dirc);
-	}
-exit:
-	// *_realpathc are malloc'd
-	free(base_realpathc);
-	free(path_realpathc);
-	// others are mem_alloc'd
-	mem_free(base_dirc);
-	mem_free(path_dname);
-	return res;
-}
-
 
 
 // ----------------------------------------------------------------------------------
@@ -815,6 +741,10 @@ static char *str_concat_os(const char *str1, const char *str2, const char *str3)
 // open a directory read
 static int open_dir(File *file) {
 
+	if (!path_is_allowed(file->ospath)) {
+		return CBM_ERROR_NO_PERMISSION;
+	}
+
 	DIR *dp = opendir(file->ospath); 
 
 	log_debug("ENTER: OPEN_DR(%p), (file=%p, dp=%p)\n",(void*)dp,
@@ -835,58 +765,28 @@ static int open_dir(File *file) {
 	}
 }
 
-static int open_dr(fs_endpoint_t *fsep, const char *name, charset_t cset, File **outfile) {
-
-	char *tmpnamep = NULL;
-       	char *fullname = str_concat(fsep->curpath, dir_separator_string(), name);
-
-	log_debug("ENTER: fs_provider.open_dr(name=%s, path=%s)\n", name, fullname);
-
-	os_patch_dir_separator(fullname);
-	if(path_under_base(fullname, fsep->basepath)) {
-		mem_free(fullname);
-		log_exitr(CBM_ERROR_NO_PERMISSION);
-		return CBM_ERROR_NO_PERMISSION;
-	}
-	mem_free(fullname);
-
-	File *file = reserve_file((fs_endpoint_t*)fsep);
-
-	//file->file.pattern = NULL;
-	// convert filename to external charset
-	//tmpnamep = mem_alloc_str(name);
-	tmpnamep = conv_name_alloc(name, cset, CHARSET_ASCII);
-	file->file.filename = tmpnamep;
-
-	file->ospath = os_realpath(fsep->curpath);
-
-	*outfile = file;
-
-	return CBM_ERROR_OK;
-}
-
-
-// root directory
 static file_t *fsp_root(endpoint_t *ep) {
 
 	fs_endpoint_t *fsep = (fs_endpoint_t*) ep;
 
 	log_entry("fs_provider.fps_root");
 
-	File *file = NULL;
-
-	int err = open_dr(fsep, "/", CHARSET_ASCII, &file);
-
-	if (err == CBM_ERROR_OK) {
-		log_exitr(CBM_ERROR_OK);
-		return (file_t*) file;
+	// fails if the directory has been removed in the meantime
+	char *ospath = os_realpath(fsep->path);
+	if (ospath == NULL || !path_is_allowed(ospath)) {
+		log_errno("Unable to open root directory '%s'", fsep->path);
+		free(ospath);
+		log_exitr(CBM_ERROR_DIR_NOT_FOUND);
+		return NULL;
 	}
 
-	if (file != NULL) {
-		file->file.handler->fclose((file_t*)file, NULL, NULL);
-	}
-	log_exitr(err);
-	return NULL;
+	File *file = reserve_file(fsep);
+
+	file->file.filename = mem_alloc_str2("/", "fs_root_dir");
+	file->ospath = ospath;
+
+	log_exitr(CBM_ERROR_OK);
+	return (file_t*) file;
 }
 
 
@@ -926,16 +826,18 @@ static char *get_path(File *parent, const char *child) {
  *
  * outpattern then points into fp->pattern
  */
+static bool is_dot_dir(const char *name) {
+	return !strcmp(name, ".") || !strcmp(name, "..");
+}
+
 static int fs_direntry2(file_t *fp, direntry_t **outentry, int isdirscan, int *readflag, const char *preview, charset_t cset) {
 	
-	(void) preview;
 	(void) cset;
 
 	  File *file = (File*) fp;
 
 	  int rv = CBM_ERROR_FAULT;
 	  struct stat sbuf;
-	  fs_endpoint_t *fsep = (fs_endpoint_t*) fp->endpoint;
 	  char *ospath = NULL;
 	  char *path = NULL;
 
@@ -953,14 +855,6 @@ static int fs_direntry2(file_t *fp, direntry_t **outentry, int isdirscan, int *r
 	  if (fp->handler != &fs_file_handler) {
 		return CBM_ERROR_FAULT;
 	  }
-
-          if (strstr(file->ospath, fsep->basepath) != file->ospath) {
-          	// the parent base path is not at the start of the new base path
-          	// so we throw an error
-          	log_error("DIR broke out of container (%s), was trying %s\n",
-                                fsep->basepath, file->ospath);
-          	return CBM_ERROR_FAULT;
-          }
 
 	  if (file->dp == NULL) {
 		rv = open_dir(file);
@@ -1007,6 +901,11 @@ static int fs_direntry2(file_t *fp, direntry_t **outentry, int isdirscan, int *r
 				rv = CBM_ERROR_FILE_NOT_FOUND;
 				// done with search
 				break;
+			} else
+			if ((!isdirscan) && is_dot_dir(file->de->d_name) && strcmp(file->de->d_name, preview)) {
+				// "." and ".." are shown in a directory listing. But otherwise they only match
+				// when given exactly, i.e. not as the first entries matching a "*"
+				continue;
 			} else {
 				log_debug("Got next dir entry for: %s\n", file->de->d_name);
 				rv = CBM_ERROR_OK;
@@ -1023,8 +922,9 @@ static int fs_direntry2(file_t *fp, direntry_t **outentry, int isdirscan, int *r
 				dirent->size = 0;
 				memset(&dirent->moddate, 0, sizeof(dirent->moddate));
 
-				// there is no real path for example for a dangling symlink
-		            	int rvx = (ospath == NULL) ? -1 : stat(ospath, &sbuf);
+				// there is no real path for example for a dangling symlink; 
+				// a symlink that is not allowed is handled the same way
+		            	int rvx = (ospath == NULL || !path_is_allowed(ospath)) ? -1 : stat(ospath, &sbuf);
         		    	if (rvx < 0) {
                 			log_errno("Problem stat'ing dir entry (%s)", file->de->d_name);
         		    	} else {
@@ -1287,6 +1187,11 @@ static int fs_delete2(direntry_t *dirent) {
 static int fs_move2(direntry_t *dirent, file_t *todir, const char *toname, charset_t cset) {
 	int er = CBM_ERROR_FAULT;
 
+	if (todir->handler != &fs_file_handler) {
+		// e.g. into a disk image, needs a copy
+		return CBM_ERROR_DRIVE_NOT_READY;
+	}
+
 	File *parent = (File*) dirent->parent;
 	char *frompath = str_concat_os(parent->ospath, dir_separator_string(), (const char*) dirent->name);
 
@@ -1504,6 +1409,10 @@ static int fs_open(file_t *fp, openpars_t *pars, int type) {
 		file->fp = NULL;
 	}
 
+	if (!path_is_allowed(file->ospath)) {
+		return CBM_ERROR_NO_PERMISSION;
+	}
+
 	int file_required = false;
 	int file_must_not_exist = false;
 	
@@ -1715,6 +1624,12 @@ static int fs_resolve2(const char **pattern, charset_t cset, file_t **inoutdir) 
 
 		char *newospath = str_concat_os(fp->ospath, dir_separator_string(), tmpname);
 
+		if (!path_is_allowed(newospath)) {
+			mem_free(tmpname);
+			free(newospath);
+			return CBM_ERROR_NO_PERMISSION;
+		}
+
 		log_debug("check path-part '%s' as new os path:'%s'\n", tmpname, newospath);
 
 	  	struct stat sbuf;
@@ -1816,8 +1731,7 @@ static void fs_dump_ep(fs_endpoint_t *fsep, int indent) {
 	log_debug("%sprovider='%s';\n", prefix, fsep->base.ptype->name);
 	log_debug("%sis_temporary='%d';\n", prefix, fsep->base.is_temporary);
 	log_debug("%sis_assigned='%d';\n", prefix, fsep->base.is_assigned);
-	log_debug("%sbasepath='%s';\n", prefix, fsep->basepath);
-	log_debug("%scurrent_path='%s';\n", prefix, fsep->curpath);
+	log_debug("%spath='%s';\n", prefix, fsep->path);
 	log_debug("%sfiles={;\n", prefix);
 	for (int i = 0; ; i++) {
 		File *file = (File*) reg_get(&fsep->base.files, i);
@@ -1892,6 +1806,7 @@ handler_t fs_file_handler = {
 provider_t fs_provider = {
 	"fs",
 	CHARSET_ASCII_NAME,
+	false,			// not flat
 	fsp_init,
 	fsp_end,
 	fsp_temp2,

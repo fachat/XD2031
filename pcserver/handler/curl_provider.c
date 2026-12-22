@@ -69,6 +69,7 @@ static int curl_init_done = 0;
 static registry_t endpoints;
 
 static int curl_fclose(file_t *fp, char *outbuf, int *outlen);
+void curl_pfree(endpoint_t *ep);
 
 typedef enum {
 	PROTO_FTP,
@@ -218,6 +219,8 @@ static void curl_free_file(registry_t *reg, void *en) {
 static void curl_free_ep(registry_t *reg, void *en) {
         (void) reg;
         curl_endpoint_t *diep = (curl_endpoint_t*)en;
+        // is only free'd below, not with the last file
+        diep->base.is_assigned = 1;
         reg_free(&(diep->base.files), curl_free_file);
 
         mem_free(en);
@@ -408,9 +411,16 @@ static void close_fd(curl_file_t *fp) {
 		}
 	}
 
+	endpoint_t *ep = fp->file.endpoint;
+
 	mem_free(fp->file.filename);
 	mem_free(fp->path);
 	mem_free(fp);
+
+	if (!ep->is_temporary && ep->is_assigned == 0 && reg_size(&(ep->files)) == 0) {
+		// endpoint was not needed anymore, except for this file. See provider_cleanup()
+		curl_pfree(ep);
+	}
 }
 
 static curl_file_t *reserve_file(endpoint_t *ep) {
@@ -425,6 +435,10 @@ static curl_file_t *reserve_file(endpoint_t *ep) {
 }
 
 void curl_pfree(endpoint_t *ep) {
+
+	if (ep->is_assigned > 0) {
+		ep->is_assigned--;
+	}
 
         if (reg_size(&ep->files)) {
                 log_warn("curl_free(): trying to close endpoint %p with %d open files!\n",
@@ -1106,6 +1120,7 @@ static void curl_dump(int indent) {
 provider_t ftp_provider = {
 	"ftp",
 	CHARSET_ASCII_NAME,
+	false,		// not flat
 	curl_init,
 	curl_end,
 	ftp_temp,
@@ -1120,6 +1135,7 @@ provider_t ftp_provider = {
 provider_t http_provider = {
 	"http",
 	CHARSET_ASCII_NAME,
+	false,		// not flat
 	curl_init,
 	curl_end,
 	http_temp,

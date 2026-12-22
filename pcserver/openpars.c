@@ -54,7 +54,13 @@ void openpars_process_options(const uint8_t *opts, openpars_t *pars) {
                 switch(*(p++)) {
                 case 't':
                 case 'T':
-                        if (*(p++) == '=') {
+                        if (*p == '=') {
+                                p++;
+                                if (*p == 0) {
+                                        // incomplete, do not read behind the end
+                                        log_warn("error parsing file open options %s\n", opts);
+                                        return;
+                                }
                                 typechar = *(p++);
                                 switch(typechar) {
                                 case 'u':
@@ -73,7 +79,7 @@ void openpars_process_options(const uint8_t *opts, openpars_t *pars) {
                                 case 'l':
                                         pars->filetype = FS_DIR_TYPE_REL;
                                         n=sscanf((char*)p, "%d", &reclenw);
-                                        if (n == 1 && reclenw > 0 && reclenw < (2<<16)) {
+                                        if (n == 1 && reclenw > 0 && reclenw < (1<<16)) {
                                                 pars->recordlen = reclenw;
                                         }
                                         t = (uint8_t*) strchr((char*)p, ',');
@@ -89,7 +95,7 @@ void openpars_process_options(const uint8_t *opts, openpars_t *pars) {
                         }
                         break;
                 case ',':
-                        p++;
+                        // separator between options
                         break;
                 default:
                         // syntax error

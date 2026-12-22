@@ -30,6 +30,24 @@ CUSTOMPRECMD='
 	printf "C64" > tree/short.S00
 	# not a disk image
 	printf "x" > tree/bad.d64
+	# for the -R limit. The run directory is $PWD
+	rm -rf $PWD.outside
+	mkdir $PWD.outside
+	printf OUTSIDE > $PWD.outside/outside.txt
+	ln -s sub tree/inlink
+	ln -s $PWD.outside tree/dirlink
+	ln -s $PWD.outside/outside.txt tree/filelink
+	ln -s $PWD.outside/newfile tree/newlink
+	ln -s $PWD.outside tree/prefixlink
+	ln -s ../../.. tree/sub/uplink
+'
+
+# nothing may have changed outside of the run directory
+CUSTOMPOSTCMD='
+	test "`ls $PWD.outside`" = "outside.txt" && test "`cat $PWD.outside/outside.txt`" = "OUTSIDE"
+	RC=$?
+	rm -rf $PWD.outside
+	exit $RC
 '
 
 # remove after tests

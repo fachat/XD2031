@@ -704,6 +704,16 @@ static void di_alloc_BAM(uint8_t * bam, uint8_t sector)
 	bam[sector >> 3] &= ~(1 << (sector & 7));
 }
 
+// Get the last track that is used for new files, and for the number of free blocks.
+//
+// Note: D71 images are handled as by a 1571 in its 1541 mode, i.e. as used by a C64. It can
+// read and scratch files on the second side, but only uses the first one for new files.
+// This is what the 1571 tests in fwtests are recorded with.
+static int di_last_track(Disk_Image_t *di)
+{
+	return di->ID == 71 ? di->Tracks : di->Tracks * di->Sides;
+}
+
 // calculate the position of the BAM entry for a given track
 static void
 di_calculate_BAM(di_endpoint_t * diep, uint8_t Track, uint8_t ** outBAM,
@@ -732,6 +742,9 @@ di_calculate_BAM(di_endpoint_t * diep, uint8_t Track, uint8_t ** outBAM,
 	bam = fbl + 1;		// except 1571 2nd. side
 
 	if (di->ID == 71 && Track > di->Tracks) {
+		// second side of a 1571 disk: the bitmap is in its own block, but
+		// the number of free blocks is in the first BAM block
+		di_REUSEFLUSHMAP(bam1, di->bamts[0], di->bamts[1]);
 		di_GETBUF_bam2(&bam2, diep);
 		di_REUSEFLUSHMAP(bam2, di->bamts[BAM_Number * 2], di->bamts[BAM_Number * 2 + 1]);
 		fbl = bam1->buf + 221 + (Track - 36);
@@ -832,7 +845,7 @@ static int di_find_free_block_INTTS(di_endpoint_t * diep, uint8_t * out_track,
 
 	Disk_Image_t *di = &diep->DI;
 
-	lasttrack = di->Tracks * di->Sides;
+	lasttrack = di_last_track(di);
 	sector = -1;
 	counter = 1;
 
@@ -901,7 +914,7 @@ di_find_free_block_NXTTS(di_endpoint_t * diep, uint8_t * inout_track,
 	Disk_Image_t *di = &diep->DI;
 
 	dirtrack = di->DirTrack;
-	lasttrack = di->Tracks * di->Sides;
+	lasttrack = di_last_track(di);
 
 	track = *inout_track;
 	sector = *inout_sector;
@@ -1009,12 +1022,8 @@ static int di_BAM_blocks_free(di_endpoint_t *diep) {
 		di_REUSEFLUSHMAP(bam, di->bamts[BAM_Number * 2], di->bamts[BAM_Number * 2 + 1]);
 
 		fbl = bam->buf + di->BAMOffset;
-		if (di->ID == 71 && Track > di->Tracks) {
-			fbl = bam->buf + 221;
-			BAM_Increment = 1;
-		}
 		for (i = 0;
-		     i < di->TracksPerBAM && Track <= di->Tracks * di->Sides;
+		     i < di->TracksPerBAM && Track <= di_last_track(di);
 		     ++i) {
 			if (Track != di->DirTrack)
 				FreeBlocks += *fbl;
@@ -2707,8 +2716,9 @@ di_img_direntry2(file_t * dir, direntry_t ** outde, int isdirscan, int *readflag
 				entry->de.size = dirp->Slot.size * 254;
 				entry->de.type =
 				    dirp->Slot.type & FS_DIR_ATTR_TYPEMASK;
+				// Note: the size in 254 byte blocks is exact, so this must not be marked
+				// as estimate. Otherwise the firmware counts 256 byte blocks
 				entry->de.attr =
-				    FS_DIR_ATTR_ESTIMATE | 
 				    ((dirp->Slot.type & (~FS_DIR_ATTR_TYPEMASK)) ^
 				    FS_DIR_ATTR_SPLAT);
 
@@ -3043,7 +3053,7 @@ static int di_format(endpoint_t * ep, const char *name, const char *id)
 			uint8_t track = 1;
 			uint8_t sector = 0;
 
-			while (track < di->Tracks) {
+			while (track <= di->Tracks * di->Sides) {
 
 
 				uint8_t maxsect = di->LSEC(track);
@@ -3147,7 +3157,7 @@ static int di_format(endpoint_t * ep, const char *name, const char *id)
 				buf[1] = di->DirSector;
 			}
 		} else {
-			printf("bamts = %02x %02x %02x %02x, Number=%d\n",
+			log_debug("bamts = %02x %02x %02x %02x, Number=%d\n",
 			       di->bamts[0], di->bamts[1], di->bamts[2],
 			       di->bamts[3], BAM_Number);
 			buf[0] = di->bamts[BAM_Number * 2 + 2];
@@ -4271,6 +4281,7 @@ handler_t di_file_handler = {
 provider_t di_provider = {
 	"di",
 	"PETSCII",
+	true,			// flat
 	di_init,
 	di_free,
 	NULL,			// tempep - not needed as only via wrap
