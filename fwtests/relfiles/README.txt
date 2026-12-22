@@ -95,11 +95,19 @@ bug2)
 	reltest6.g-1001
 	reltest6.g-1581
 
-	relbug2-1541-69		The last data block is initialized wrongly by the 
-				1541. The data crossing into this block is writting 
-				wrongly as well.
-	relbug2-1541-6b		When expanding the REL file, DOS manages to put the
-				initial $ff for each record at the wrong position
+	relbug2-1541-*		These start with a file that already has the additional block, and 
+				expand it. The 1541 then loses the block, writes the $ff that starts
+				each record at the wrong position, and overwrites the end of the record 
+				at the block boundary.
+				XD2031 does not emulate this. When it opens such a file for writing,
+				it first adds the block to the side sector, and keeps the data that 
+				is in there. So the file structure, the block count, and all of the 
+				records are correct, but the disk image differs from the 1541. Also 
+				the additional records exist then, where the 1541 may report a RECORD 
+				NOT PRESENT.
+				In relbug2-1541-6b the 1541 returns OK for a record that is not 
+				there. XD2031 returns RECORD NOT PRESENT. The data is written 
+				in both cases.
 
 bug4)
 	reltest6.1-1571		(the P command for the "1234" data is not correctly

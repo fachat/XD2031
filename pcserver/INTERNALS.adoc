@@ -215,3 +215,33 @@ Instead, the provider code matches the search pattern itself. Most will separate
 with the "/", but the disk image provider will ignore it and handle it as
 normal character. This way files with "/" can be handled.
 
+If the first part of the path is a disk image in that disk image, the path goes on in there, 
+unless there is a file with exactly that name. In all other cases a name with a "/" only 
+matches a file that has the "/" in its name. So "S:A/B" does not scratch the file "A".
+
+==== Disk images in disk images
+
+A disk image can be stored as a file in another disk image, and is used in the same way as one in 
+the file system. The file is opened with `di_image_open()`. It reads the list of all blocks of 
+the file once, so that any position can be reached directly. As the size of such a file is fixed,
+writing to it never changes the directory entry or the BAM of the outer image. All writes are 
+passed to the outer image directly.
+
+If the outer image is read-only, the inner one is as well. The outer image can not be 
+formatted as long as an image in it is in use.
+
+==== Files in disk images
+
+The disk image provider keeps the file structure consistent, even where that is different from the 
+original drives:
+
+- A file that is overwritten ("@") is written to new blocks. The blocks of the previous file are
+  freed when the new one is closed. If the disk gets full, the previous file is kept.
+- While a file is open for writing, opening it a second time gives a WRITE FILE OPEN. When it is 
+  scratched, it is closed first. A format closes all files, without writing them.
+- Append and overwrite check the file type before anything is changed.
+- Before a REL file is expanded, the number of blocks is checked. If they are not available, nothing is 
+  changed, and a FILE TOO LARGE is returned.
+- Some CBM drives allocate a data block at the start of a new side sector, that is missing in 
+  the side sector. The drive destroys records when it expands such a file. When 
+  a REL file is opened for writing, `di_repair_rel()` adds such a block to the side sector.

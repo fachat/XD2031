@@ -45,6 +45,7 @@ const char IN_ROM STR_WRITE_PROTECT[]        = "WRITE PROTECT ERROR";
 const char IN_ROM STR_WRITE_ERROR[]          = "WRITE ERROR";
 const char IN_ROM STR_SYNTAX_ERROR[]         = "SYNTAX ERROR";
 const char IN_ROM STR_FILE_NOT_FOUND[]       = " FILE NOT FOUND";
+const char IN_ROM STR_WRITE_FILE_OPEN[]      = " WRITE FILE OPEN";
 const char IN_ROM STR_FILE_NOT_OPEN[]        = " FILE NOT OPEN";
 const char IN_ROM STR_FILE_EXISTS[]          = " FILE EXISTS";
 const char IN_ROM STR_FILE_TYPE_MISMATCH[]   = " FILE TYPE MISMATCH";
@@ -61,7 +62,7 @@ const char IN_ROM STR_NO_BLOCK[]             = "NO BLOCK";
 const char IN_ROM STR_ILLEGAL_T_OR_S[]       = "ILLEGAL TRACK OR SECTOR";
 const char IN_ROM STR_OVERFLOW_IN_RECORD[]   = "OVERFLOW IN RECORD";
 const char IN_ROM STR_RECORD_NOT_PRESENT[]   = " RECORD NOT PRESENT";
-const char IN_ROM STR_TOO_LARGE[]            = "FILE TOO LARGE";
+const char IN_ROM STR_TOO_LARGE[]            = " FILE TOO LARGE";
 const char IN_ROM STR_EMPTY[]                = "";
 
 const struct err_struct IN_ROM err_tab[] = {
@@ -80,6 +81,7 @@ const struct err_struct IN_ROM err_tab[] = {
 	{CBM_ERROR_SYNTAX_WILDCARDS 	, STR_SYNTAX_ERROR         },
 	{CBM_ERROR_FILE_NAME_TOO_LONG   , STR_SYNTAX_ERROR         },
 	{CBM_ERROR_FILE_NOT_FOUND       , STR_FILE_NOT_FOUND       },
+	{CBM_ERROR_WRITE_FILE_OPEN      , STR_WRITE_FILE_OPEN      },
 	{CBM_ERROR_FILE_NOT_OPEN        , STR_FILE_NOT_OPEN        },
 	{CBM_ERROR_FILE_EXISTS          , STR_FILE_EXISTS          },
 	{CBM_ERROR_FILE_TYPE_MISMATCH   , STR_FILE_TYPE_MISMATCH   },

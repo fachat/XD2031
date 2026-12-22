@@ -749,6 +749,396 @@ static void image_paths() {
 }
 
 // -----------------------------------------------------------------------
+// data and structure of files in disk images
+
+static const struct {
+	const char *type;
+	int size;
+	int free;
+} formats[] = {
+	{ "d64", 174848, 664 }, { "d71", 349696, 664 }, { "d80", 533248, 2052 }, 
+	{ "d81", 819200, 3160 }, { "d82", 1066496, 4133 }
+};
+
+static char pattern[1024*1024];
+
+// different in each block and for each seed
+static const char *fill(int seed, int len) {
+	unsigned int v = seed * 7919 + 1;
+	for (int i = 0; i < len; i++) {
+		v = v * 1103515245 + 12345;
+		pattern[i] = v >> 16;
+	}
+	return pattern;
+}
+
+static int put_fill(int cmd, const char *name, int seed, int len) {
+	return put(cmd, "", name, fill(seed, len), len);
+}
+
+static void check_fill(const char *name, int seed, int len) {
+	eq(name, get("", name), CBM_ERROR_OK);
+	eq("length", datalen, len);
+	fill(seed, len);
+	eq("contents", datalen == len && memcmp(data, pattern, len) == 0, 1);
+}
+
+static int blocks_free(const char *drive) {
+	list(drive);
+	return free_blocks;
+}
+
+static void new_image(int drive, const char *name, int size) {
+	char cmd[100];
+	host_image(name, size);
+	sprintf(cmd, "%d:=fs:%s", drive, name);
+	eq(cmd, assign(cmd), CBM_ERROR_OK);
+	sprintf(cmd, "%d:title|id", drive);
+	eq("format", run(cmd_format, cmd), CBM_ERROR_OK);
+}
+
+static void image_files() {
+	static const int sizes[] = { 1, 253, 254, 255, 508, 509, 5000 };
+
+	for (unsigned int f = 0; f < sizeof(formats)/sizeof(formats[0]); f++) {
+		char name[20];
+		mu_info("%s\n", formats[f].type);
+		setup();
+		sprintf(name, "disk.%s", formats[f].type);
+		new_image(1, name, formats[f].size);
+		eq("free", blocks_free("1:"), formats[f].free);
+		eq("other", put_fill(FS_OPEN_WR, "1:other", 99, 3000), CBM_ERROR_OK);
+
+		int free = blocks_free("1:");
+		for (int i = 0; i < 7; i++) {
+			for (int j = 0; j < 7; j++) {
+				int len = sizes[i] + sizes[j];
+				// append
+				eq("write", put_fill(FS_OPEN_WR, "1:a", 1, sizes[i]), CBM_ERROR_OK);
+				fill(1, len);
+				eq("append", put(FS_OPEN_AP, "", "1:a", pattern + sizes[i], sizes[j]), 
+								CBM_ERROR_OK);
+				check_fill("1:a", 1, len);
+				eq("blocks", free - blocks_free("1:"), (len + 253) / 254);
+				// overwrite
+				eq("overwrite", put_fill(FS_OPEN_OW, "1:a", 2, sizes[j]), CBM_ERROR_OK);
+				check_fill("1:a", 2, sizes[j]);
+				eq("blocks", free - blocks_free("1:"), (sizes[j] + 253) / 254);
+				eq("scratch", scratch("1:a", 0), 1);
+				eq("all blocks are free", blocks_free("1:"), free);
+			}
+		}
+		// use every single block, which must not change the other file
+		eq("fill", put_fill(FS_OPEN_WR, "1:big", 3, free * 254), CBM_ERROR_DISK_FULL);
+		eq("free", blocks_free("1:"), 0);
+		check_fill("1:big", 3, free * 254);
+		check_fill("1:other", 99, 3000);
+		// overwrite without enough space keeps the file
+		eq("no space", put_fill(FS_OPEN_OW, "1:other", 5, 3000), CBM_ERROR_DISK_FULL);
+		check_fill("1:other", 99, 3000);
+		eq("scratch", scratch("1:big", 0), 1);
+		eq("free", blocks_free("1:"), free);
+		// too long, what fits is still there
+		eq("too long", put_fill(FS_OPEN_WR, "1:big", 3, free * 254 + 1), CBM_ERROR_DISK_FULL);
+		check_fill("1:big", 3, free * 254);
+		eq("overwrite", put_fill(FS_OPEN_OW, "1:other", 5, 3000), CBM_ERROR_DISK_FULL);
+		check_fill("1:other", 99, 3000);
+		eq("scratch", scratch("1:*", 0), 2);
+		eq("free", blocks_free("1:"), formats[f].free);
+		done();
+	}
+}
+
+static void image_names() {
+	setup();
+	new_image(1, "disk.d64", 174848);
+	eq("a", put_str("1:a", "aaa"), CBM_ERROR_OK);
+	eq("c", put_str("1:c", "ccc"), CBM_ERROR_OK);
+
+	// a file with a "/" is not the file with the name before the "/"
+	eq("scratch", scratch("1:a/b", 0), 0);
+	eq("read", get("", "1:a/b"), CBM_ERROR_FILE_NOT_FOUND);
+	eq("overwrite", put(FS_OPEN_OW, "", "1:a/b", "ab", 2), CBM_ERROR_OK);
+	mu_assert_info_str_eq("a", get_str("1:a"), "aaa");
+	mu_assert_info_str_eq("a/b", get_str("1:a/b"), "ab");
+	eq("scratch", scratch("1:a/b", 0), 1);
+
+	// a name is only there once
+	eq("rename", run(cmd_move, "1:c|1:a"), CBM_ERROR_FILE_EXISTS);
+	eq("rename", run(cmd_move, "1:x*|1:a") != CBM_ERROR_OK, 1);
+	eq("rename", run(cmd_move, "1:d|1:a"), CBM_ERROR_OK);
+	mu_assert_info_str_eq("list", list("1:"), "[1] d c .");
+
+	// a wrong type must not change the file
+	eq("type", put(FS_OPEN_OW, "T=S", "1:c", "x", 1), CBM_ERROR_FILE_TYPE_MISMATCH);
+	eq("type", put(FS_OPEN_AP, "T=S", "1:c", "x", 1), CBM_ERROR_FILE_TYPE_MISMATCH);
+	mu_assert_info_str_eq("c", get_str("1:c"), "ccc");
+	done();
+}
+
+// change the disk while a file is open for writing
+static void image_open_files() {
+	static const int modes[] = { FS_OPEN_WR, FS_OPEN_OW, FS_OPEN_AP };
+	for (int i = 0; i < 3; i++) {
+		setup();
+		new_image(1, "disk.d64", 174848);
+		if (modes[i] != FS_OPEN_WR) {
+			eq("write", put_fill(FS_OPEN_WR, "1:a", 1, 1000), CBM_ERROR_OK);
+		}
+		eq("open", open_file(CHAN + 1, modes[i], "", "1:a"), CBM_ERROR_OK);
+		fill(2, 600);
+		for (int j = 0; j < 600; j += 200) {
+			eq("write", cmd_write(CHAN + 1, FS_WRITE, pattern + j, 200), CBM_ERROR_OK);
+		}
+		eq("read", get("", "1:a"), CBM_ERROR_WRITE_FILE_OPEN);
+		eq("write", put_str("1:a", "x") != CBM_ERROR_OK, 1);
+		eq("append", put(FS_OPEN_AP, "", "1:a", "x", 1), CBM_ERROR_WRITE_FILE_OPEN);
+
+		eq("scratch", scratch("1:a", 0), 1);
+		eq("free", blocks_free("1:"), 664);
+		eq("other file", put_fill(FS_OPEN_WR, "1:b", 3, 5000), CBM_ERROR_OK);
+		eq("write", cmd_write(CHAN + 1, FS_WRITE, pattern, 200), CBM_ERROR_FILE_NOT_OPEN);
+		close_file(CHAN + 1);
+		check_fill("1:b", 3, 5000);
+		mu_assert_info_str_eq("list", list("1:"), "[1] b .");
+		eq("scratch", scratch("1:b", 0), 1);
+		eq("free", blocks_free("1:"), 664);
+
+		// rename and format
+		eq("open", open_file(CHAN + 1, FS_OPEN_WR, "", "1:a"), CBM_ERROR_OK);
+		eq("write", cmd_write(CHAN + 1, FS_WRITE, "abc", 3), CBM_ERROR_OK);
+		eq("rename", run(cmd_move, "1:c|1:a"), CBM_ERROR_OK);
+		eq("close", close_file(CHAN + 1), CBM_ERROR_OK);
+		mu_assert_info_str_eq("list", list("1:"), "[1] c .");
+		mu_assert_info_str_eq("read", get_str("1:c"), "abc");
+		eq("open", open_file(CHAN + 1, FS_OPEN_WR, "", "1:a"), CBM_ERROR_OK);
+		eq("format", run(cmd_format, "1:new|xx"), CBM_ERROR_OK);
+		eq("write", cmd_write(CHAN + 1, FS_WRITE, "abc", 3), CBM_ERROR_FILE_NOT_OPEN);
+		close_file(CHAN + 1);
+		mu_assert_info_str_eq("list", list("1:"), "[1] .");
+		eq("free", free_blocks, 664);
+		done();
+	}
+}
+
+static int position(int recno) {
+	char buf[2] = { recno & 0xff, recno >> 8 };
+	return cmd_position(CHAN + 1, buf, 2);
+}
+
+static int write_record(int recno, int reclen) {
+	position(recno);
+	fill(recno, reclen);
+	// never an empty record
+	pattern[0] |= 1;
+	return cmd_write(CHAN + 1, FS_WRITE, pattern, reclen);
+}
+
+static void check_record(int recno, int reclen) {
+	char buf[300];
+	int pos = 0;
+	eq("position", position(recno), CBM_ERROR_OK);
+	while (pos < reclen) {
+		int len = 0;
+		int readflag = 0;
+		int rv = cmd_read(CHAN + 1, buf + pos, &len, &readflag, CHARSET_ASCII, &lastdrv);
+		if (rv != CBM_ERROR_OK || len == 0) {
+			eq("read record", rv, CBM_ERROR_OK);
+			return;
+		}
+		pos += len;
+		if (pos + 256 > (int) sizeof(buf)) {
+			break;
+		}
+	}
+	fill(recno, reclen);
+	pattern[0] |= 1;
+	int n = pos < reclen ? pos : reclen;
+	if (memcmp(buf, pattern, n) != 0) {
+		eq("record", recno, -1);
+	}
+}
+
+static void image_rel() {
+	static const int reclens[] = { 1, 20, 127, 254 };
+	// the last ones are in the second to fourth side sector group, where possible
+	static const int blocks[] = { 1, 119, 120, 121, 122, 400, 720, 721, 1441, 2500 };
+
+	for (unsigned int f = 0; f < sizeof(formats)/sizeof(formats[0]); f++) {
+	    for (int r = 0; r < 4; r++) {
+		// all: first expand step by step, then in a single step
+		for (int single = 0; single < 2; single++) {
+			char name[20];
+			char opts[20];
+			int reclen = reclens[r];
+			sprintf(name, "disk.%s", formats[f].type);
+			sprintf(opts, "T=L%d", reclen);
+			mu_info("%s %s\n", name, opts);
+			setup();
+			new_image(1, name, formats[f].size);
+			eq("other", put_fill(FS_OPEN_WR, "1:other", 99, 3000), CBM_ERROR_OK);
+			int free = blocks_free("1:");
+			eq("open", open_file(CHAN + 1, FS_OPEN_RW, opts, "1:rel"), CBM_ERROR_OPEN_REL);
+
+			int last = -1;
+			for (int i = single ? 9 : 0; i >= 0 && i < 10; i += single ? -1 : 1) {
+				int rec = blocks[i] * 254 / reclen - 1;
+				if (rec > 65535) {
+					continue;
+				}
+				int before = blocks_free("1:");
+				int rv = write_record(rec, reclen);
+				if (rv == CBM_ERROR_TOO_LARGE) {
+					// must not change anything
+					eq("blocks", blocks_free("1:"), before);
+					eq("fits", blocks[i] >= 640, 1);
+				} else {
+					eq("write", rv, CBM_ERROR_OK);
+					if (rec > last) {
+						last = rec;
+					}
+				}
+			}
+			for (int i = 0; i < 10; i++) {
+				int rec = blocks[i] * 254 / reclen - 1;
+				if (rec <= last) {
+					check_record(rec, reclen);
+				}
+			}
+			eq("behind the end", position(65535), CBM_ERROR_RECORD_NOT_PRESENT);
+			eq("close", close_file(CHAN + 1), CBM_ERROR_OK);
+			// and again after open
+			eq("open", open_file(CHAN + 1, FS_OPEN_RW, "T=L", "1:rel"), CBM_ERROR_OPEN_REL);
+			check_record(last, reclen);
+			close_file(CHAN + 1);
+			check_fill("1:other", 99, 3000);
+			// not as a normal file
+			eq("append", put(FS_OPEN_AP, "", "1:rel", "x", 1), CBM_ERROR_FILE_TYPE_MISMATCH);
+			eq("overwrite", put(FS_OPEN_OW, "", "1:rel", "x", 1), CBM_ERROR_FILE_TYPE_MISMATCH);
+			eq("scratch", scratch("1:rel", 0), 1);
+			eq("free", blocks_free("1:"), free);
+			done();
+		}
+	    }
+	}
+}
+
+// -----------------------------------------------------------------------
+// disk images in disk images
+
+static void nested_image(const char *outer, int outersize, const char *inner, int innersize) {
+	char name[100];
+	char path[100];
+	mu_info("%s in %s\n", inner, outer);
+
+	setup();
+	new_image(1, outer, outersize);
+	// the image is not in consecutive blocks
+	eq("x", put_fill(FS_OPEN_WR, "1:x", 10, 2000), CBM_ERROR_OK);
+	eq("y", put_fill(FS_OPEN_WR, "1:y", 11, 2000), CBM_ERROR_OK);
+	eq("scratch", scratch("1:x", 0), 1);
+	memset(pattern, 0, innersize);
+	sprintf(name, "1:%s", inner);
+	eq("inner", put(FS_OPEN_WR, "", name, pattern, innersize), CBM_ERROR_OK);
+	int outerfree = blocks_free("1:");
+
+	// The same on a plain image and on the one in the image
+	sprintf(name, "plain.%s", inner + strlen(inner) - 3);
+	new_image(3, name, innersize);
+	sprintf(path, "2:=fs:%s/%s", outer, inner);
+	eq("assign", assign(path), CBM_ERROR_OK);
+	eq("format", run(cmd_format, "2:title|id"), CBM_ERROR_OK);
+
+	for (int d = 2; d < 4; d++) {
+		char n[4][10];
+		for (int i = 0; i < 4; i++) {
+			sprintf(n[i], "%d:%c", d, 'a' + i);
+		}
+		eq("write", put_fill(FS_OPEN_WR, n[0], 1, 10000), CBM_ERROR_OK);
+		eq("write", put_fill(FS_OPEN_WR, n[1], 2, 20000), CBM_ERROR_OK);
+		eq("scratch", scratch(n[0], 0), 1);
+		eq("write", put_fill(FS_OPEN_WR, n[2], 3, 30000), CBM_ERROR_OK);
+		eq("overwrite", put_fill(FS_OPEN_OW, n[1], 4, 500), CBM_ERROR_OK);
+		fill(4, 1000);
+		eq("append", put(FS_OPEN_AP, "", n[1], pattern + 500, 500), CBM_ERROR_OK);
+		eq("rel", open_file(CHAN + 1, FS_OPEN_RW, "T=L100", n[3]), CBM_ERROR_OPEN_REL);
+		eq("record", write_record(400, 100), CBM_ERROR_OK);
+		check_record(400, 100);
+		eq("close", close_file(CHAN + 1), CBM_ERROR_OK);
+		check_fill(n[1], 4, 1000);
+		check_fill(n[2], 3, 30000);
+		eq("copy", run(cmd_copy, d == 2 ? "2:e|2:c" : "3:e|3:c"), CBM_ERROR_OK);
+	}
+	eq("free", blocks_free("2:"), blocks_free("3:"));
+
+	// must not be formatted away while it is in use. Images are directories, so there is no scratch 
+	sprintf(name, "1:%s", inner);
+	eq("scratch", scratch(name, 0), 0);
+	eq("in use", run(cmd_format, "1:new|xx"), CBM_ERROR_NO_PERMISSION);
+	check_fill("2:c", 3, 30000);
+
+	// outer image is not changed
+	check_fill("1:y", 11, 2000);
+	eq("free", blocks_free("1:"), outerfree);
+
+	// and again after it has been closed
+	eq("unassign", assign("2:=fs:."), CBM_ERROR_OK);
+	eq("unassign", assign("3:=fs:."), CBM_ERROR_OK);
+	sprintf(path, "2:=fs:%s/%s", outer, inner);
+	eq("assign", assign(path), CBM_ERROR_OK);
+	check_fill("2:e", 3, 30000);
+	eq("unassign", assign("2:=fs:."), CBM_ERROR_OK);
+
+	eq("format", run(cmd_format, "1:new|xx"), CBM_ERROR_OK);
+	mu_assert_info_str_eq("list", list("1:"), "[1] .");
+	done();
+}
+
+static void nested() {
+	nested_image("outer.d80", 533248, "in.d64", 174848);
+	nested_image("outer.d81", 819200, "in.d64", 174848);
+	nested_image("outer.d82", 1066496, "in.d64", 174848);
+	nested_image("outer.d82", 1066496, "in.d71", 349696);
+	nested_image("outer.d82", 1066496, "in.d80", 533248);
+	nested_image("outer.d82", 1066496, "in.d81", 819200);
+
+	// three levels, each in its own drive
+	setup();
+	new_image(1, "o.d82", 1066496);
+	memset(pattern, 0, sizeof(pattern));
+	eq("middle", put(FS_OPEN_WR, "", "1:m.d81", pattern, 819200), CBM_ERROR_OK);
+	eq("assign", assign("2:=fs:o.d82/m.d81"), CBM_ERROR_OK);
+	eq("format", run(cmd_format, "2:middle|id"), CBM_ERROR_OK);
+	memset(pattern, 0, sizeof(pattern));
+	eq("inner", put(FS_OPEN_WR, "", "2:i.d64", pattern, 174848), CBM_ERROR_OK);
+	eq("assign", assign("3:=fs:o.d82/m.d81/i.d64"), CBM_ERROR_OK);
+	eq("format", run(cmd_format, "3:inner|id"), CBM_ERROR_OK);
+	eq("write", put_str("3:file", "inner file"), CBM_ERROR_OK);
+	mu_assert_info_str_eq("outer", list("1:"), "[1] m/ .");
+	mu_assert_info_str_eq("middle", list("2:"), "[2] i/ .");
+	mu_assert_info_str_eq("inner", list("3:"), "[3] file .");
+	mu_assert_info_str_eq("path", get_str("0:o.d82/m.d81/i.d64/file"), "inner file");
+	mu_assert_info_str_eq("path", get_str("1:m/i/file"), "inner file");
+	eq("no such image", assign("4:=fs:o.d82/m.d81/x.d64") != CBM_ERROR_OK, 1);
+	eq("write by path", put_str("1:m/i/new", "new file"), CBM_ERROR_OK);
+	mu_assert_info_str_eq("read", get_str("3:new"), "new file");
+	done();
+
+	// with a read only file all of the images can only be read
+	if (geteuid() != 0) {
+		chmod("o.d82", 0444);
+		drive_and_name_init(&lastdrv);
+		cmd_init();
+		eq("assign", assign("3:=fs:o.d82/m.d81/i.d64"), CBM_ERROR_OK);
+		mu_assert_info_str_eq("read", get_str("3:file"), "inner file");
+		eq("write", put_str("3:x", "x"), CBM_ERROR_WRITE_PROTECT);
+		eq("scratch", scratch("3:file", 0) == 1, 0);
+		mu_assert_info_str_eq("read", get_str("3:file"), "inner file");
+		done();
+	}
+}
+
+// -----------------------------------------------------------------------
 // files with a type in the header or name
 
 static void typed_files() {
@@ -804,6 +1194,11 @@ int main(int argc, const char *argv[]) {
 	mu_add("images", images);
 	mu_add("image_d71", image_d71);
 	mu_add("image_paths", image_paths);
+	mu_add("image_files", image_files);
+	mu_add("image_names", image_names);
+	mu_add("image_open", image_open_files);
+	mu_add("image_rel", image_rel);
+	mu_add("nested", nested);
 	mu_add("typed", typed_files);
 
 	int rv = mu_run();

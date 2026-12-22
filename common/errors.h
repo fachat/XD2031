@@ -70,7 +70,7 @@ typedef enum {
 	CBM_ERROR_FAULT = 59,	// new for EFAULT and others (fallback)
 
 	// DOS file level problems
-//      CBM_ERROR_WRITE_FILE_OPEN       = 60,
+	CBM_ERROR_WRITE_FILE_OPEN = 60,
 	CBM_ERROR_FILE_NOT_OPEN = 61,
 	CBM_ERROR_FILE_NOT_FOUND = 62,
 	CBM_ERROR_FILE_EXISTS = 63,	// also used for EEXIST

@@ -58,6 +58,10 @@ firmware for the devices. See .github/workflows/tests.yml.
 Using
 -----
 
+The server can be used from the command line as described here, or with the shell in the 
+"xdshell" directory. This allows to select the drives in a file selector while the server 
+is running. See xdshell/README.
+
 To use the PC as disk drive, the Commodore must be connected to one
 of the supported devices running the firmware part. This device must
 be connected to the PC, usually with a serial-over-USB connection.

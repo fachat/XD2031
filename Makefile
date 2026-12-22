@@ -1,9 +1,9 @@
 # First target, invoked by "make" without parameters
-code:	pcserver cmds firmware imgtool testrunner
+code:	pcserver cmds xdshell firmware imgtool testrunner
 
-all:	pcserver testrunner firmware doc samples imgtool cmds unittests
+all:	pcserver testrunner firmware doc samples imgtool cmds xdshell unittests
 
-local:	pcserver testrunner sockserv samples imgtool cmds unittests
+local:	pcserver testrunner sockserv samples imgtool cmds xdshell unittests
 
 samples: sample/telnet sample/u1test sample/webcat
 
@@ -19,6 +19,9 @@ firmware:
 cmds:
 	make -C cmds
 
+xdshell:
+	make -C xdshell
+
 doc:
 	make -C pcserver doc
 	make -C firmware doc
@@ -28,16 +31,19 @@ clean:
 	make -C firmware veryclean
 	make -C testrunner clean
 	make -C cmds veryclean
+	make -C xdshell veryclean
 	make -C unittests clean
 
 install:
 	make -C pcserver install
 	make -C imgtool install
 	make -C cmds install
+	make -C xdshell install
 
 uninstall:
 	make -C pcserver uninstall
 	make -C imgtool uninstall
+	make -C xdshell uninstall
 
 testrunner:
 	make -C testrunner
@@ -59,4 +65,4 @@ sample/telnet: doc/telnet.lst
 sample/u1test: doc/u1test.lst
 	petcat -l 0401 -w4 doc/u1test.lst > sample/u1test
 
-.PHONY:	pcserver install uninstall firmware doc imgtool testrunner cmds unittests
+.PHONY:	pcserver install uninstall firmware doc imgtool testrunner cmds xdshell unittests

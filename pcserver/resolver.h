@@ -77,6 +77,13 @@ int resolve_dir(const char **pattern, charset_t cset, file_t **inoutdir);
 
 
 /**
+ * check whether the first part of the pattern, up to the '/', is a directory in dir (this 
+ * includes disk images). Returns false when there is a file that matches the pattern as a 
+ * whole, i.e. that has the '/' in its name. Moves the scan position of dir.
+ */
+bool resolve_is_subdir(file_t *dir, const char *pattern, charset_t cset);
+
+/**
  * scan a given directory (dir) for a search file-pattern (pattern), returning
  * the resulting directory entry in direntry. The pattern in/out parameter
  * is moved to behind the consumed file-pattern. 

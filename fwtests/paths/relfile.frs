@@ -1,0 +1,64 @@
+
+message a REL file that does not fit on the disk reports an error, and stays ok
+
+# create DISK/REL,L with record length 20
+atn 28 f2
+send "0:DISK/REL,L," 14
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# record 1
+atn 28 6f
+send "P" 02 01 00
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+atn 28 62
+send "FIRST" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# record 10000 needs more blocks than there are on the disk
+atn 28 6f
+send "P" 02 10 27
+atn 3f
+atn 48 6f
+recv "50, RECORD NOT PRESENT,00,00" 0d
+atn 5f
+atn 28 62
+send "LOST" 0d
+atn 3f
+atn 48 6f
+recv "52, FILE TOO LARGE,00,00" 0d
+atn 5f
+
+# record 1000 is ok
+atn 28 6f
+send "P" 02 e8 03
+atn 3f
+atn 48 6f
+recv "50, RECORD NOT PRESENT,00,00" 0d
+atn 5f
+atn 28 62
+send "THOUSAND" 0d
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+
+# first record is still there
+atn 28 6f
+send "P" 02 01 00
+atn 3f
+atn 48 6f
+recv "00, OK,00,00" 0d
+atn 5f
+atn 48 62
+recv "FIRST" 0d
+atn 5f
+atn 28 e2 3f

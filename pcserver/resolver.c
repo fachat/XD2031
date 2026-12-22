@@ -310,7 +310,10 @@ static int resolve_scan_int(file_t *dir, drive_and_name_t *pattern, int num_patt
 			}
                 	name = (const char*)direntry->name;
 			log_debug("match: pattern '%s' with name '%s'\n", scanpattern, name);
-			if (cconv_matcher(outcset, direntry->cset) (&scanpattern, &name, false )) {
+			// The matcher stops at a '/'. That is only ok when looking for a directory in the 
+			// path (fixpattern). Otherwise "a/b" would match, and e.g. scratch, the file "a"
+			if (cconv_matcher(outcset, direntry->cset) (&scanpattern, &name, false )
+				&& (fixpattern || *scanpattern != '/')) {
 				found = true;
 				break;
 			}
@@ -328,7 +331,8 @@ static int resolve_scan_int(file_t *dir, drive_and_name_t *pattern, int num_patt
                 			scanpattern = (char*) pattern[i].name;
 	                		name = (const char*)direntry->name;
 					log_debug("match: pattern '%s' with name '%s'\n", scanpattern, name);
-					if (cconv_matcher(outcset, direntry->cset) (&scanpattern, &name, false )) {
+					if (cconv_matcher(outcset, direntry->cset) (&scanpattern, &name, false )
+						&& (fixpattern || *scanpattern != '/')) {
 						found = true;
 						break;
 					}
@@ -358,6 +362,35 @@ static int resolve_scan_int(file_t *dir, drive_and_name_t *pattern, int num_patt
 	return rv;
 }
 
+bool resolve_is_subdir(file_t *dir, const char *pattern, charset_t cset) {
+
+	bool found = false;
+	bool done = false;
+
+	while (!done) {
+		drive_and_name_t dnt;
+		drive_and_name_init(&dnt);
+		dnt.name = (uint8_t*) pattern;
+
+		direntry_t *de = NULL;
+		int rv = resolve_scan_int(dir, &dnt, 1, true, cset, false, &de, NULL);
+		if (rv != CBM_ERROR_OK || de == NULL) {
+			break;
+		}
+		const char *rest = (const char*) dnt.name;
+		if (rest == pattern || rest[-1] != '/') {
+			// the name as a whole matches a file
+			done = true;
+		} else
+		if (de->mode == FS_DIR_MOD_DIR) {
+			found = true;
+			done = true;
+		}
+		de->handler->declose(de);
+	}
+	return found;
+}
+
 int resolve_scan(file_t *dir, drive_and_name_t *pattern, int num_pattern, charset_t outcset, bool isdirscan,
 	direntry_t **outde, int *rdflag) {
 
@@ -378,7 +411,7 @@ int resolve_open(file_t *dir,
         direntry_t *dirent = NULL;
 
         // now resolve the actual filename
-        int rv = resolve_scan_int(dir, inname, 1, true, cset, false, &dirent, &rdflag);
+        int rv = resolve_scan_int(dir, inname, 1, false, cset, false, &dirent, &rdflag);
 
 	if (rv == CBM_ERROR_OK && dirent && pars->filetype != FS_DIR_TYPE_UNKNOWN) {
 		// we have a direntry and must check file types

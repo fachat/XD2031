@@ -50,6 +50,7 @@
 #include "channel.h"
 #include "wildcard.h"
 #include "openpars.h"
+#include "resolver.h"
 
 #include "diskimgs.h"
 
@@ -81,6 +82,7 @@ typedef struct {
 	uint8_t ss_sector;	// side sector sector
 	uint8_t recordlen;	// REL file record length
 	uint8_t eod;		// end of directory
+	unsigned int dir_blocks;	// number of directory blocks read, to detect loops
 } slot_t;
 
 struct but_t;
@@ -126,8 +128,16 @@ typedef struct {
 	uint8_t next_sector;
 	uint8_t chp;		// chain pointer
 	uint8_t access_mode;
-	uint16_t lastpos;	// last P record number + 1, to expand to on write if > 0
-	uint16_t maxrecord;	// the last record number available in the file
+	unsigned int lastpos;	// last P record number + 1, to expand to on write if > 0
+	unsigned int maxrecord;	// the last record number available in the file
+	// overwriting a file: the previous file is kept until the new one is complete
+	uint8_t old_track;	// start of the previous file, or 0
+	uint8_t old_sector;
+	uint8_t failed;		// writing the new file failed
+	// random access to a file with a fixed size, i.e. a disk image in this image
+	uint8_t *img_blocks;	// list of t/s of all blocks; not NULL when this mode is used
+	long img_size;		// file size in bytes
+	long img_pos;		// position in the file
 } File;
 
 extern provider_t di_provider;
@@ -142,6 +152,12 @@ static void di_write_slot(di_endpoint_t * diep, slot_t * slot);
 static void di_dump_file(file_t * fp, int recurse, int indent);
 static void di_FREBUF(struct buf_t ** bufp);
 static int di_fclose(file_t * fp, char *outbuf, int *outlen);
+static cbm_errno_t di_finish(di_endpoint_t * diep, File * f, uint8_t *tr, uint8_t *se);
+static File *di_find_writer(di_endpoint_t *diep, const slot_t *slot, const File *other);
+static int di_discard_file(File *file, int err);
+static void di_FLUSH_bam(di_endpoint_t *diep);
+static int di_BAM_blocks_free(di_endpoint_t *diep);
+static cbm_errno_t di_FLUSH(buf_t * bufp);
 
 // ------------------------------------------------------------------
 // management of endpoints
@@ -211,7 +227,13 @@ static void di_init_fp(const type_t * t, void *obj)
 	fp->file.handler = &di_file_handler;
 	fp->dospattern = NULL;
 	fp->lastpos = 0;
+	fp->old_track = 0;
+	fp->old_sector = 0;
+	fp->failed = 0;
 	fp->maxrecord = 0;
+	fp->img_blocks = NULL;
+	fp->img_size = 0;
+	fp->img_pos = 0;
 }
 
 static type_t file_type = {
@@ -298,6 +320,9 @@ static void di_freeep(endpoint_t * ep)
 
 	// close/free resources
 	if (cep->Ip != NULL) {
+		// should already be written, but must not get lost
+		di_FLUSH_bam(cep);
+		di_FLUSH(cep->dir);
 		cep->Ip->handler->fclose(cep->Ip, NULL, NULL);
 		cep->Ip = NULL;
 	}
@@ -475,17 +500,32 @@ static cbm_errno_t di_RDBUF(buf_t * bufp)
 {
 
 	cbm_errno_t err;
-	int readfl;
+	int readfl = 0;
 	di_endpoint_t *diep = bufp->diep;
 	file_t *file = diep->Ip;
 
-	long seekpos = 256 * diep->DI.LBA(bufp->track, bufp->sector);
-	err = file->handler->seek(file, seekpos, SEEKFLAG_ABS);
-	if (err == CBM_ERROR_OK) {
-		// TODO: error on read?
+	int lba = diep->DI.LBA(bufp->track, bufp->sector);
+	if (lba < 0) {
+		err = CBM_ERROR_ILLEGAL_T_OR_S;
+	} else {
+		err = file->handler->seek(file, 256L * lba, SEEKFLAG_ABS);
+	}
+	for (int pos = 0; err == CBM_ERROR_OK && pos < 256; ) {
 		// TODO: CHARSET_PETSCII should not be necessary (in readfile only used for directory reads)
-		file->handler->readfile(file, (char *)(bufp->buf), 256,
+		int n = file->handler->readfile(file, (char *)(bufp->buf) + pos, 256 - pos,
 					&readfl, CHARSET_PETSCII);
+		if (n > 0) {
+			pos += n;
+		} else {
+			err = (n < 0) ? -n : CBM_ERROR_READ;
+		}
+	}
+	if (err != CBM_ERROR_OK) {
+		// illegal t/s or read error. Do not follow or write back old data, and read again
+		// next time
+		memset(bufp->buf, 0, 256);
+		bufp->track = 0;
+		bufp->sector = 0;
 	}
 
 	bufp->dirty = 0;
@@ -511,11 +551,22 @@ static cbm_errno_t di_WRBUF(buf_t * p)
 	di_endpoint_t *diep = p->diep;
 	file_t *file = diep->Ip;
 
-	long seekpos = 256 * diep->DI.LBA(p->track, p->sector);
-	err = file->handler->seek(file, seekpos, SEEKFLAG_ABS);
-	if (err == CBM_ERROR_OK) {
-		// TODO: error on write?
-		file->handler->writefile(file, (char *)(p->buf), 256, 0);
+	int lba = diep->DI.LBA(p->track, p->sector);
+	if (lba < 0) {
+		err = CBM_ERROR_ILLEGAL_T_OR_S;
+	} else {
+		err = file->handler->seek(file, 256L * lba, SEEKFLAG_ABS);
+	}
+	for (int pos = 0; err == CBM_ERROR_OK && pos < 256; ) {
+		int n = file->handler->writefile(file, (char *)(p->buf) + pos, 256 - pos, 0);
+		if (n > 0) {
+			pos += n;
+		} else {
+			err = (n < 0) ? -n : CBM_ERROR_WRITE_ERROR;
+		}
+	}
+	if (err != CBM_ERROR_OK) {
+		log_error("Could not write block %d/%d, err=%d\n", p->track, p->sector, err);
 	}
 
 	p->dirty = 0;
@@ -681,21 +732,28 @@ static void di_FLUSH_bam(di_endpoint_t *diep) {
 // linearly scan to find a new sector for a file, for B-A
 // do NOT allocate the block
 // mimic GETSEC (8250 DOS at $FA35)
-// note that it seems the last sector of a track can not be allocated here...
+// Note that LSEC() is the number of sectors in the track, so sectors are 0 to LSEC()-1. In a D81 the 
+// next bit in the BAM is already the number of free blocks of the next track.
 static int
 di_scan_BAM_GETSEC(Disk_Image_t * di, uint8_t * bam, uint8_t track,
 		   uint8_t firstSector)
 {
-	uint8_t s = firstSector;	// sector index
-	int lastsector = di->LSEC(track);
+	int s = firstSector;	// sector index
+	int numsectors = di->LSEC(track);
 
-	while (s <= lastsector) {
+	while (s < numsectors) {
 		if (bam[s >> 3] & (1 << (s & 7))) {
 			return s;
 		}
 		s = s + 1;
 	}
 	return -1;		// no free sector
+}
+
+// check both the number of free blocks, and that there really is one. In a damaged BAM they may differ
+static bool di_track_has_free(Disk_Image_t *di, uint8_t *bam, const uint8_t *fbl, uint8_t track)
+{
+	return fbl[0] != 0 && di_scan_BAM_GETSEC(di, bam, track, 0) >= 0;
 }
 
 // do allocate a block
@@ -856,7 +914,7 @@ static int di_find_free_block_INTTS(di_endpoint_t * diep, uint8_t * out_track,
 		if (track > 0) {
 			// below dir track
 			di_calculate_BAM(diep, track, &bam, &fbl);
-			if (fbl[0]) {
+			if (di_track_has_free(di, bam, fbl, track)) {
 				// number of free blocks in track not null
 				break;
 			}
@@ -866,7 +924,7 @@ static int di_find_free_block_INTTS(di_endpoint_t * diep, uint8_t * out_track,
 
 		if (track <= lasttrack) {
 			di_calculate_BAM(diep, track, &bam, &fbl);
-			if (fbl[0]) {
+			if (di_track_has_free(di, bam, fbl, track)) {
 				// number of free blocks in track not null
 				break;
 			}
@@ -935,7 +993,7 @@ di_find_free_block_NXTTS(di_endpoint_t * diep, uint8_t * inout_track,
 	// dir in original direction
 	do {
 		di_calculate_BAM(diep, track, &bam, &fbl);
-		if (fbl[0]) {
+		if (di_track_has_free(di, bam, fbl, track)) {
 			// number of free blocks in track not null
 			break;
 		}
@@ -1302,29 +1360,36 @@ end:
 
 static cbm_errno_t di_pos_append(di_endpoint_t * diep, File * f)
 {
-	(void) diep;
+	uint8_t nt = f->Slot.start_track;
+	uint8_t ns = f->Slot.start_sector;
 
-	uint8_t nt, ns;
-
-	cbm_errno_t err = CBM_ERROR_OK;
-	
 	buf_t *datap = NULL;
-	err = di_GETBUF_data(&datap, f);
-	if (err != CBM_ERROR_OK) 
-		goto end;
+	// allocate the second buffer as well, as it is needed when writing
+	cbm_errno_t err = di_GETBUF_side(&datap, f);
+	if (err == CBM_ERROR_OK) {
+		err = di_GETBUF_data(&datap, f);
+	}
 
-	nt = f->Slot.start_track;
-	ns = f->Slot.start_sector;
-	do {
+	int n = diep->DI.Blocks;
+	while (err == CBM_ERROR_OK) {
+		if (n-- <= 0) {
+			log_error("Loop in the block chain, can not append\n");
+			err = CBM_ERROR_ILLEGAL_T_OR_S;
+			break;
+		}
 		err = di_MAPBUF(datap, nt, ns);
-	
 		nt = datap->buf[0];
 		ns = datap->buf[1];
-	} while (err == CBM_ERROR_OK && nt != 0);
-end:
-	f->chp = 0;
-	log_debug("di_pos_append (%d/%d) %d -> %d\n", nt, ns, 0, err);
+		if (nt == 0) {
+			break;
+		}
+	}
+	// the second byte in the last block is the position of the last valid byte, 
+	// where the data starts at byte 2
+	f->chp = (err == CBM_ERROR_OK && ns > 0) ? ns - 1 : 0;
 
+	log_debug("di_pos_append (%d/%d) %d -> %d\n", datap ? datap->track : 0, 
+				datap ? datap->sector : 0, f->chp, err);
 	return err;
 }
 
@@ -1419,7 +1484,9 @@ static int di_rel_navigate(di_endpoint_t * diep, File *f,
 		super_sector = *ss_sector;
 
 		// read the super sector
-		di_REUSEFLUSHMAP(superp, super_track, super_sector);
+		err = di_REUSEFLUSHMAP(superp, super_track, super_sector);
+		if (err != CBM_ERROR_OK) 
+			goto end2;
 
 		// sector is a super side sector
 		// count how many side sector groups are used -> groups
@@ -1441,14 +1508,18 @@ static int di_rel_navigate(di_endpoint_t * diep, File *f,
 		    superp->buf[SSS_OFFSET_SSB_POINTER +
 				((super_pos - 1) << 1) + 1];
 
-		di_REUSEFLUSHMAP(sidep, side_track, side_sector);
+		err = di_REUSEFLUSHMAP(sidep, side_track, side_sector);
+		if (err != CBM_ERROR_OK) 
+			goto end2;
 	} else {
 		super_pos = 1;
 
 		side_track = *ss_track;
 		side_sector = *ss_sector;
 
-		di_REUSEFLUSHMAP(sidep, side_track, side_sector);
+		err = di_REUSEFLUSHMAP(sidep, side_track, side_sector);
+		if (err != CBM_ERROR_OK) 
+			goto end2;
 	}
 
 	// now sidep contains the first block of the last side sector group
@@ -1463,7 +1534,9 @@ static int di_rel_navigate(di_endpoint_t * diep, File *f,
 		side_track = sidep->buf[SSB_OFFSET_SSG + ((side - 1) << 1)];
 		side_sector = sidep->buf[SSB_OFFSET_SSG + ((side - 1) << 1) + 1];
 
-		di_REUSEFLUSHMAP(sidep, side_track, side_sector);
+		err = di_REUSEFLUSHMAP(sidep, side_track, side_sector);
+		if (err != CBM_ERROR_OK) 
+			goto end2;
 	}
 	// here we have the last side sector of the last side sector chain in the buffer.
 	// obtain the last byte of the sector according to the index 
@@ -1478,7 +1551,9 @@ static int di_rel_navigate(di_endpoint_t * diep, File *f,
 
 	log_debug("di_navigate datap: %p -> dirty=%d\n", datap, datap->dirty);
 	// read the last sector of the file
-	di_REUSEFLUSHMAP(datap, data_track, data_sector);
+	err = di_REUSEFLUSHMAP(datap, data_track, data_sector);
+	if (err != CBM_ERROR_OK) 
+		goto end2;
 
  end:
 	// calculate the total number of blocks - because we need it for bug2 situation below, to get data_pos
@@ -1575,6 +1650,30 @@ static int di_rel_navigate(di_endpoint_t * diep, File *f,
 #ifdef BUG_NEW_SIDE_SECTOR
 	uint8_t bug_new_side_sector = 0;
 #endif
+
+	if (numrecords < targetrec) {
+		// Check that there is enough space for all of the new blocks, before anything is 
+		// changed. Otherwise the file or the BAM would be left in an inconsistent state.
+		unsigned int max_data = SSG_SIDE_SECTORS_MAX * SSB_INDEX_SECTOR_MAX 
+						* (diep->DI.HasSSB ? SSS_INDEX_SSB_MAX : 1);
+		unsigned int new_data = (targetrec * recordlen + 253) / 254;
+		if (new_data < data_blocks) {
+			new_data = data_blocks;
+		}
+		if (new_data > SSB_INDEX_SECTOR_MAX && (new_data % SSB_INDEX_SECTOR_MAX) == 1) {
+			// a new side sector always gets two data blocks
+			new_data++;
+		}
+		unsigned int needed = new_data - data_blocks
+				+ (new_data + SSB_INDEX_SECTOR_MAX - 1) / SSB_INDEX_SECTOR_MAX
+				- (data_blocks + SSB_INDEX_SECTOR_MAX - 1) / SSB_INDEX_SECTOR_MAX
+				+ ((diep->DI.HasSSB && super_track == 0) ? 1 : 0);
+		if (new_data > max_data || needed > (unsigned int) di_BAM_blocks_free(diep)) {
+			log_info("di_navigate: no space for %d records, needs %d more blocks\n", 
+				targetrec, needed);
+			return CBM_ERROR_TOO_LARGE;
+		}
+	}
 
 	while (numrecords < targetrec) {
 
@@ -1685,6 +1784,7 @@ static int di_rel_navigate(di_endpoint_t * diep, File *f,
 				    sidep->buf[SSB_OFFSET_SSG];
 				superp->buf[SSS_OFFSET_SSB_POINTER + 1] =
 				    sidep->buf[SSB_OFFSET_SSG + 1];
+				super_pos = 1;
 
 				di_DIRTY(superp);
 			}
@@ -1768,6 +1868,7 @@ static int di_rel_navigate(di_endpoint_t * diep, File *f,
 						    buf[SSS_OFFSET_SSB_POINTER +
 							(super_pos * 2) + 1] =
 						    side_sector;
+						super_pos++;
 
 						di_DIRTY(superp);
 					}
@@ -2006,7 +2107,7 @@ static int di_rel_navigate(di_endpoint_t * diep, File *f,
  end2:
 	*wasrecord = numrecords;
 
-	return CBM_ERROR_OK;
+	return err;
 }
 
 //***********
@@ -2030,6 +2131,138 @@ static unsigned int di_rel_record_max(di_endpoint_t * diep, File * f)
 }
 
 //***********
+// di_repair_rel
+//***********
+//
+// When CBM DOS starts a new side sector, it allocates one data block too many. It is linked to the 
+// last data block, but it is missing in the side sector, and its two link bytes are both zero (see 
+// "bug2" in fwtests/relfiles/README.txt). In the 1541, expanding such a file later results in broken 
+// records.
+//
+// The record at the block boundary may already have data in this block. So add the block to the side
+// sector, keep the end of that record, and fill the rest with empty records.
+//
+// Nothing is changed when the file is ok, or has any other problem.
+
+static int di_repair_rel(di_endpoint_t *diep, File *f)
+{
+	int err;
+	uint8_t track = f->Slot.ss_track;
+	uint8_t sector = f->Slot.ss_sector;
+	unsigned int reclen = f->Slot.recordlen;
+	unsigned int groups = 1;
+	unsigned int sides = 0;
+	buf_t *sidep = NULL;
+	buf_t *datap = NULL;
+
+	if (track == 0 || reclen == 0) {
+		return CBM_ERROR_OK;
+	}
+
+	di_GETBUF_side(&sidep, f);
+	di_GETBUF_data(&datap, f);
+
+	if (diep->DI.HasSSB) {
+		// find the last side sector group
+		buf_t *superp = NULL;
+		di_GETBUF_super(&superp, f);
+		err = di_REUSEFLUSHMAP(superp, track, sector);
+		if (err != CBM_ERROR_OK) {
+			return err;
+		}
+		for (groups = 0; groups < SSS_INDEX_SSB_MAX 
+				&& superp->buf[SSS_OFFSET_SSB_POINTER + 2 * groups] != 0; groups++) {
+			track = superp->buf[SSS_OFFSET_SSB_POINTER + 2 * groups];
+			sector = superp->buf[SSS_OFFSET_SSB_POINTER + 2 * groups + 1];
+		}
+		if (groups == 0) {
+			return CBM_ERROR_OK;
+		}
+	}
+	err = di_REUSEFLUSHMAP(sidep, track, sector);
+	if (err != CBM_ERROR_OK) {
+		return err;
+	}
+	// and the last side sector in it
+	for (sides = 0; sides < SSG_SIDE_SECTORS_MAX && sidep->buf[SSB_OFFSET_SSG + 2 * sides] != 0; sides++) {
+		track = sidep->buf[SSB_OFFSET_SSG + 2 * sides];
+		sector = sidep->buf[SSB_OFFSET_SSG + 2 * sides + 1];
+	}
+	if (sides == 0) {
+		return CBM_ERROR_OK;
+	}
+	err = di_REUSEFLUSHMAP(sidep, track, sector);
+	if (err != CBM_ERROR_OK) {
+		return err;
+	}
+	int entries = (sidep->buf[BLK_OFFSET_NEXT_SECTOR] + 1 - SSB_OFFSET_SECTOR) / 2;
+	if (entries < 1 || entries >= SSB_INDEX_SECTOR_MAX) {
+		return CBM_ERROR_OK;
+	}
+
+	// last data block that is known in the side sectors
+	err = di_REUSEFLUSHMAP(datap, sidep->buf[SSB_OFFSET_SECTOR + 2 * (entries - 1)],
+					sidep->buf[SSB_OFFSET_SECTOR + 2 * (entries - 1) + 1]);
+	if (err != CBM_ERROR_OK) {
+		return err;
+	}
+	track = datap->buf[BLK_OFFSET_NEXT_TRACK];
+	sector = datap->buf[BLK_OFFSET_NEXT_SECTOR];
+	if (track == 0 || di_assert_ts(diep, track, sector) != CBM_ERROR_OK) {
+		return CBM_ERROR_OK;
+	}
+
+	// make sure that it really is such a block
+	uint8_t *bam, *fbl;
+	di_calculate_BAM(diep, track, &bam, &fbl);
+	if (bam[sector >> 3] & (1 << (sector & 7))) {
+		// not allocated
+		return CBM_ERROR_OK;
+	}
+	err = di_REUSEFLUSHMAP(datap, track, sector);
+	if (err != CBM_ERROR_OK) {
+		return err;
+	}
+	if (datap->buf[BLK_OFFSET_NEXT_TRACK] != 0 || datap->buf[BLK_OFFSET_NEXT_SECTOR] != 0) {
+		return CBM_ERROR_OK;
+	}
+
+	unsigned int blocks = ((groups - 1) * SSG_SIDE_SECTORS_MAX + sides - 1) * SSB_INDEX_SECTOR_MAX + entries;
+
+	log_info("Repair REL file: add block %d/%d (#%d) to the side sector\n", track, sector, blocks);
+
+	// end of the record that started in the block before
+	unsigned int pos = (reclen - (blocks * 254) % reclen) % reclen;
+	unsigned int end = pos;
+	for (unsigned int i = pos; i < 254; i++) {
+		unsigned int recpos = (i - pos) % reclen;
+		datap->buf[i + 2] = (recpos == 0) ? 0xff : 0x00;
+		if (recpos == reclen - 1) {
+			// only complete records are counted
+			end = i + 1;
+		}
+	}
+	datap->buf[BLK_OFFSET_NEXT_SECTOR] = end + 1;
+	err = di_WRBUF(datap);
+	if (err != CBM_ERROR_OK) {
+		return err;
+	}
+
+	sidep->buf[SSB_OFFSET_SECTOR + 2 * entries] = track;
+	sidep->buf[SSB_OFFSET_SECTOR + 2 * entries + 1] = sector;
+	sidep->buf[BLK_OFFSET_NEXT_SECTOR] = SSB_OFFSET_SECTOR + 2 * entries + 1;
+	err = di_WRBUF(sidep);
+	if (err != CBM_ERROR_OK) {
+		return err;
+	}
+
+	f->Slot.size = blocks + 1 + (groups - 1) * SSG_SIDE_SECTORS_MAX + sides + (diep->DI.HasSSB ? 1 : 0);
+	di_write_slot(diep, &f->Slot);
+
+	return CBM_ERROR_OK;
+}
+
+//***********
 // di_expand_rel
 //***********
 //
@@ -2039,7 +2272,7 @@ static unsigned int di_rel_record_max(di_endpoint_t * diep, File * f)
 static int di_expand_rel(di_endpoint_t * diep, File * f, int recordno)
 {
 
-	log_debug("di_expand_rel f=%p to recordno=%d (f->maxrecord=%d, ss=%d/%d)\n", f,
+	log_debug("di_expand_rel f=%p to recordno=%d (f->maxrecord=%u, ss=%d/%d)\n", f,
 		  recordno, f->maxrecord, f->Slot.ss_track, f->Slot.ss_sector);
 
 	int err = CBM_ERROR_OK;
@@ -2057,6 +2290,11 @@ static int di_expand_rel(di_endpoint_t * diep, File * f, int recordno)
 			      &blocks);
 
 	f->maxrecord = wasrecord;
+
+	if (err != CBM_ERROR_OK) {
+		// nothing has been changed
+		return err;
+	}
 
 	if (f->Slot.size != blocks) {
 		dirty = 1;
@@ -2147,7 +2385,7 @@ static int di_position(File * f, int recordno)
 	byt = rec_long % 254;
 
 	log_debug
-	    ("di_position: to super=%d, side=%d, offset=%d, byte=%d, lastpos=%d\n",
+	    ("di_position: to super=%d, side=%d, offset=%d, byte=%d, lastpos=%u\n",
 	     super, side, offset, byt, f->lastpos);
 
 	// -----------------------------------------
@@ -2242,7 +2480,7 @@ static int di_position(File * f, int recordno)
 	f->lastpos = 0;
 
 end:
-	log_debug("di_position -> err=%d, sector %d/%d/%d, next ts %d/%d, lastpos=%d\n", err, 
+	log_debug("di_position -> err=%d, sector %d/%d/%d, next ts %d/%d, lastpos=%u\n", err, 
 		ss_track, ss_sector, rec_start, f->next_track, f->next_sector, f->lastpos);
 
 	return err;
@@ -2258,14 +2496,29 @@ end:
 // TODO: use di_position on REL files
 static int di_seek(file_t * file, long position, int flag)
 {
-
-	if (flag != SEEKFLAG_ABS) {
-		// unsupported
-		return CBM_ERROR_FAULT;
+	if (((File*) file)->img_blocks != NULL) {
+		File *img = (File*) file;
+		if (flag != SEEKFLAG_ABS) {
+			return CBM_ERROR_FAULT;
+		}
+		if (position < 0 || position > img->img_size) {
+			return CBM_ERROR_RECORD_NOT_PRESENT;
+		}
+		img->img_pos = position;
+		return CBM_ERROR_OK;
 	}
 
 	File *f = (File *) file;
 	di_endpoint_t *diep = (di_endpoint_t *) file->endpoint;
+
+	if (flag == SEEKFLAG_END && f->access_mode == FS_OPEN_AP) {
+		// open for append already is at the end of the file
+		return CBM_ERROR_OK;
+	}
+	if (flag != SEEKFLAG_ABS) {
+		// unsupported
+		return CBM_ERROR_FAULT;
+	}
 
 	log_debug("di_seek(diep=%p, position=%d (0x%x), flag=%d)\n", diep,
 		  position, position, flag);
@@ -2280,7 +2533,7 @@ static int di_seek(file_t * file, long position, int flag)
 		int recno = position / f->file.recordlen;
 		err =  di_position(f, recno);
 		f->lastpos = (position / f->file.recordlen) + 1;
-		log_debug("setting lastpos to %d\n", f->lastpos);
+		log_debug("setting lastpos to %u\n", f->lastpos);
 		if (err != CBM_ERROR_OK) {
 			return err;
 		}
@@ -2410,13 +2663,14 @@ static void di_first_slot(di_endpoint_t * diep, slot_t * slot)
 
 	buf_t *b = NULL;
 
-	cbm_errno_t err = di_GETBUF_dir(&b, diep);
+	di_GETBUF_dir(&b, diep);
 
 	slot->in_sector = 0;	
 	slot->dir_track = diep->DI.DirTrack;
 	slot->dir_sector = diep->DI.DirSector;
 
 	slot->eod = 0;
+	slot->dir_blocks = 0;
 }
 
 // ************
@@ -2445,6 +2699,11 @@ static cbm_errno_t di_next_slot(di_endpoint_t * diep, slot_t * slot)
 		if (t == 0) {
 			slot->eod = 1;
 			return CBM_ERROR_FILE_NOT_FOUND;	// end of directory
+		}
+		if (di_assert_ts(diep, t, s) != CBM_ERROR_OK || ++slot->dir_blocks > diep->DI.Blocks) {
+			log_error("Directory is damaged after %d/%d\n", slot->dir_track, slot->dir_sector);
+			slot->eod = 1;
+			return CBM_ERROR_ILLEGAL_T_OR_S;
 		}
 		slot->dir_sector = s;
 		slot->dir_track = t;
@@ -2511,6 +2770,31 @@ static int di_find_free_slot(di_endpoint_t * diep, slot_t * slot)
 // ***************
 // di_create_entry 
 // ***************
+// allocate the first block of a file, and set it in the slot (in memory only)
+static cbm_errno_t di_first_block(di_endpoint_t *diep, File *file)
+{
+	uint8_t t = 0, s = 0;
+	cbm_errno_t err = di_find_free_block_INTTS(diep, &t, &s);
+	if (err != CBM_ERROR_OK) {
+		return err;
+	}
+	file->Slot.start_track = t;
+	file->Slot.start_sector = s;
+	file->Slot.size = 1;
+
+	buf_t *b;
+	err = di_GETBUF_data(&b, file);
+	if (err == CBM_ERROR_OK) {
+		err = di_REUSEFLUSHMAP(b, t, s);
+	}
+	if (err == CBM_ERROR_OK) {
+		b->buf[0] = 0;
+		b->buf[1] = 0;
+		err = di_WRBUF(b);
+	}
+	return err;
+}
+
 // name is in PETSCII
 static int
 di_create_entry(di_endpoint_t * diep, File * file, const char *name,
@@ -2531,20 +2815,10 @@ di_create_entry(di_endpoint_t * diep, File * file, const char *name,
 	file->Slot.ss_sector = 0;
 	file->Slot.recordlen = pars->recordlen;
 	if (pars->filetype != FS_DIR_TYPE_REL) {
-		int err =
-		    di_find_free_block_INTTS(diep, &(file->Slot.start_track),
-					     &(file->Slot.start_sector));
+		int err = di_first_block(diep, file);
 		if (err != CBM_ERROR_OK) {
 			return err;
 		}
-		buf_t *b;
-		di_GETBUF_data(&b, file);
-		di_REUSEFLUSHMAP(b, file->Slot.start_track, file->Slot.start_sector);
-		b->buf[0] = 0;
-		b->buf[1] = 0;
-		di_WRBUF(b);
-
-		file->Slot.size = 1;
 	} else {
 		file->Slot.size = 0;
 		file->Slot.start_track = 0;
@@ -2555,7 +2829,10 @@ di_create_entry(di_endpoint_t * diep, File * file, const char *name,
 		file->file.recordlen = pars->recordlen;
 
 		// expand file to at least one record (which extends to the first block)
-		di_expand_rel(diep, file, 1);
+		int err = di_expand_rel(diep, file, 1);
+		if (err != CBM_ERROR_OK) {
+			return err;
+		}
 
 		log_debug("Setting maxrecord to %d\n", file->maxrecord);
 
@@ -2806,6 +3083,8 @@ static int di_open_file(File * file, openpars_t * pars, int di_cmd)
 
 	switch (di_cmd) {
 	case FS_OPEN_AP:
+		file_must_be_writable = true;
+		break;
 	case FS_OPEN_RD:
 		//file_required = true;
 		break;
@@ -2830,6 +3109,20 @@ static int di_open_file(File * file, openpars_t * pars, int di_cmd)
 
 	if (file_must_be_writable && !file->file.writable) {
 		return CBM_ERROR_WRITE_PROTECT;
+	}
+
+	int slottype = file->Slot.type & FS_DIR_ATTR_TYPEMASK;
+	file->file.type = slottype;
+
+	if (di_cmd == FS_OPEN_AP || di_cmd == FS_OPEN_OW) {
+		// check this before anything is changed. A REL file can only be written by record.
+		if (slottype == FS_DIR_TYPE_REL 
+			|| (pars->filetype != FS_DIR_TYPE_UNKNOWN && pars->filetype != slottype)) {
+			return CBM_ERROR_FILE_TYPE_MISMATCH;
+		}
+	}
+	if (di_find_writer(diep, &file->Slot, file) != NULL && slottype != FS_DIR_TYPE_REL) {
+		return CBM_ERROR_WRITE_FILE_OPEN;
 	}
 
 	if (filename && *filename == '$' && di_cmd == FS_OPEN_RD) {
@@ -2861,6 +3154,12 @@ static int di_open_file(File * file, openpars_t * pars, int di_cmd)
 				}
 			}
 			file->file.recordlen = pars->recordlen;
+			if (di_cmd != FS_OPEN_RD && file->file.writable) {
+				int err = di_repair_rel(diep, file);
+				if (err != CBM_ERROR_OK) {
+					return err;
+				}
+			}
 			// store number of actual records in file; will store 0 on new file
 			file->maxrecord = di_rel_record_max(diep, file);
 
@@ -2877,12 +3176,22 @@ static int di_open_file(File * file, openpars_t * pars, int di_cmd)
 	log_debug("File starts at (%d/%d)\n", file->next_track,
 		  file->next_sector);
 
+	int err = CBM_ERROR_OK;
 	if (di_cmd == FS_OPEN_AP) {
-		di_pos_append(diep, file);
+		err = di_pos_append(diep, file);
 	} else if (di_cmd == FS_OPEN_RD || di_cmd == FS_OPEN_RW) {
-		di_pos_start(diep, file, 1);
+		err = di_pos_start(diep, file, 1);
 	} else {
-		di_pos_start(diep, file, 0);
+		// write a new chain of blocks. The previous one is freed in close
+		file->old_track = file->Slot.start_track;
+		file->old_sector = file->Slot.start_sector;
+		err = di_first_block(diep, file);
+		if (err == CBM_ERROR_OK) {
+			err = di_pos_start(diep, file, 0);
+		}
+	}
+	if (err != CBM_ERROR_OK) {
+		return err;
 	}
 	// flag for successful open
 	file->access_mode = di_cmd;
@@ -2892,6 +3201,143 @@ static int di_open_file(File * file, openpars_t * pars, int di_cmd)
 }
 
 
+
+// ------------------------------------------------------------------
+// random access to a file, used for a disk image that is itself a file in a disk image
+//
+// Such a file has a fixed size. So the blocks of the file never change, and there is no need to 
+// touch the BAM or the directory entry. As this file is a normal PRG, SEQ or USR file, there are no 
+// side sectors to find a block. So read the t/s of all blocks once.
+
+static int di_image_open(direntry_t *dirent, bool writable, file_t **outfp)
+{
+	di_dirent_t *de = (di_dirent_t*) dirent;
+	di_endpoint_t *diep = de->ep;
+	File *parent = (File*) dirent->parent;
+	slot_t *slot = &parent->Slot;
+
+	*outfp = NULL;
+
+	if ((slot->type & FS_DIR_ATTR_TYPEMASK) == FS_DIR_TYPE_REL) {
+		return CBM_ERROR_FILE_TYPE_MISMATCH;
+	}
+	if (writable && ((de->de.attr & FS_DIR_ATTR_LOCKED) || !diep->Ip->writable)) {
+		return CBM_ERROR_WRITE_PROTECT;
+	}
+
+	File *file = di_reserve_file(diep);
+	reg_append(&diep->base.files, file);
+	file->Slot = *slot;
+	file->file.writable = writable;
+	file->file.seekable = 1;
+	file->file.filename = mem_alloc_str2((const char*) dirent->name, "di_image_name");
+	file->access_mode = writable ? FS_OPEN_RW : FS_OPEN_RD;
+
+	int max = diep->DI.Blocks;
+	file->img_blocks = mem_alloc_c(2 * max, "di_image_blocks");
+
+	buf_t *b = NULL;
+	di_GETBUF_data(&b, file);
+
+	uint8_t t = slot->start_track;
+	uint8_t s = slot->start_sector;
+	int err = CBM_ERROR_OK;
+	int n = 0;
+	while (err == CBM_ERROR_OK && t != 0) {
+		if (n >= max) {
+			// loop in the chain
+			err = CBM_ERROR_DIR_ERROR;
+			break;
+		}
+		file->img_blocks[2 * n] = t;
+		file->img_blocks[2 * n + 1] = s;
+		n++;
+		err = di_REUSEFLUSHMAP(b, t, s);
+		t = b->buf[BLK_OFFSET_NEXT_TRACK];
+		s = b->buf[BLK_OFFSET_NEXT_SECTOR];
+	}
+	if (err != CBM_ERROR_OK || n == 0) {
+		log_error("Block chain of image %s is damaged\n", dirent->name);
+		return di_discard_file(file, err == CBM_ERROR_OK ? CBM_ERROR_DIR_ERROR : err);
+	}
+	// s is now the position of the last byte in the last block
+	file->img_size = (n - 1) * 254L + (s > 0 ? s - 1 : 0);
+
+	log_debug("di_image_open(%s) -> %p, %d blocks, %ld bytes\n", dirent->name, file, n, file->img_size);
+
+	*outfp = (file_t*) file;
+	return CBM_ERROR_OK;
+}
+
+// read or write a number of bytes. Returns the number of bytes, or a negative error number
+static int di_image_access(File *file, char *rdbuf, const char *wrbuf, int len)
+{
+	int done = 0;
+	buf_t *b = NULL;
+	di_GETBUF_data(&b, file);
+
+	if (len > file->img_size - file->img_pos) {
+		len = file->img_size - file->img_pos;
+	}
+	while (done < len) {
+		uint8_t *ts = file->img_blocks + 2 * (file->img_pos / 254);
+		int offset = file->img_pos % 254;
+		int n = 254 - offset;
+		if (n > len - done) {
+			n = len - done;
+		}
+		int err = di_REUSEFLUSHMAP(b, ts[0], ts[1]);
+		if (err == CBM_ERROR_OK) {
+			if (wrbuf != NULL) {
+				memcpy(b->buf + 2 + offset, wrbuf + done, n);
+				// always write through, so there is only one place with the data
+				err = di_WRBUF(b);
+			} else {
+				memcpy(rdbuf + done, b->buf + 2 + offset, n);
+			}
+		}
+		if (err != CBM_ERROR_OK) {
+			return -err;
+		}
+		file->img_pos += n;
+		done += n;
+	}
+	return done;
+}
+
+// Check if a file is in use as disk image. When slot is NULL, check for any file. Such a file must not be 
+// deleted, as writing to the image would destroy the files that use the blocks afterwards.
+static bool di_same_slot(const slot_t *a, const slot_t *b)
+{
+	return a->dir_track == b->dir_track && a->dir_sector == b->dir_sector
+		&& a->in_sector == b->in_sector;
+}
+
+// find a file (other than the one given) that is open for writing
+static File *di_find_writer(di_endpoint_t *diep, const slot_t *slot, const File *other)
+{
+	File *file;
+	for (int i = 0; (file = reg_get(&diep->base.files, i)) != NULL; i++) {
+		if (file != other && file->img_blocks == NULL
+				&& (file->access_mode == FS_OPEN_WR || file->access_mode == FS_OPEN_OW 
+				|| file->access_mode == FS_OPEN_AP || file->access_mode == FS_OPEN_RW)
+				&& (slot == NULL || di_same_slot(&file->Slot, slot))) {
+			return file;
+		}
+	}
+	return NULL;
+}
+
+static bool di_image_in_use(di_endpoint_t *diep, slot_t *slot)
+{
+	File *file;
+	for (int i = 0; (file = reg_get(&diep->base.files, i)) != NULL; i++) {
+		if (file->img_blocks != NULL && (slot == NULL || di_same_slot(&file->Slot, slot))) {
+			return true;
+		}
+	}
+	return false;
+}
 
 // ***********
 // di_read_seq
@@ -2924,12 +3370,13 @@ di_read_seq(File * file, char *retbuf, int len, int *eof)
 		if (datap->buf[0] != 0 && file->chp + 1 >= 255) {
 			err = di_REUSEFLUSHMAP(datap, datap->buf[0], datap->buf[1]);
 			file->chp = 0;
+			if (err != CBM_ERROR_OK) {
+				return -err;
+			}
 		}
 		if (*eof)
 			return i + 1;
 	}
-	if (err != CBM_ERROR_OK) 
-		return -err;
 	return len;
 }
 
@@ -2944,6 +3391,10 @@ static int di_writefile(file_t * fp, const char *buf, int len, int is_eof)
 	di_endpoint_t *diep = (di_endpoint_t *) fp->endpoint;
 	File *file = (File *) fp;
 
+	if (file->img_blocks != NULL) {
+		return file->file.writable ? di_image_access(file, NULL, buf, len) : -CBM_ERROR_WRITE_PROTECT;
+	}
+
 	if (file->access_mode == FS_BLOCK && diep->U2_track)	// fill block for U2 command
 	{
 		di_write_block(diep, buf, len);
@@ -2956,21 +3407,40 @@ static int di_writefile(file_t * fp, const char *buf, int len, int is_eof)
 	    ("di_writefile: diep=%p, write to file %p, lastpos=%d, chp=%d, len=%d\n",
 	     diep, file, file->lastpos, file->chp, len);
 
+	if (file->access_mode == 0) {
+		// file has been closed by a scratch or format
+		return -CBM_ERROR_FILE_NOT_OPEN;
+	}
+
 	if (file->lastpos > 0) {
 		err = di_expand_rel(diep, file, file->lastpos);
+		if (err == CBM_ERROR_OK) {
+			err = di_position(file, file->lastpos - 1);
+		}
 		if (err != CBM_ERROR_OK) {
 			return -err;
 		}
-		di_position(file, file->lastpos - 1);
 	}
 
 	buf_t *data = NULL;
 	di_GETBUF_data(&data, file);
 
 	for (i = 0; i < len; ++i) {
+		if (file->file.recordlen > 0 && data->buf[0] == 0 && file->chp + 1 >= data->buf[1]) {
+			// Writing over the end of a REL file. Add a record, so that the side sectors
+			// are updated as well.
+			int recno = file->maxrecord;
+			err = di_expand_rel(diep, file, recno + 1);
+			if (err == CBM_ERROR_OK) {
+				err = di_position(file, recno);
+			}
+			if (err != CBM_ERROR_OK) {
+				goto end;
+			}
+			di_GETBUF_data(&data, file);
+		}
 		if (file->chp > 253) {
 			uint8_t t = 0, s = 0;
-			file->chp = 0;
 			t = data->buf[0];
 			if (t == 0) {
 				// only update link chain if we're not in the middle of a file
@@ -2978,6 +3448,7 @@ static int di_writefile(file_t * fp, const char *buf, int len, int is_eof)
 				s = data->sector;
 				err = di_find_free_block_NXTTS(diep, &t, &s);
 				if (err != CBM_ERROR_OK) {
+					// keep the position, so the last block stays complete
 					goto end;
 				}
 				data->buf[0] = t;
@@ -2996,6 +3467,7 @@ static int di_writefile(file_t * fp, const char *buf, int len, int is_eof)
 				if (err != CBM_ERROR_OK) 
 					goto end;
 			}
+			file->chp = 0;
 		}
 		log_debug("  writefile: bufp=%p/%p, chp=%d <- %02x (%c)\n", data, data->buf, file->chp, buf[i], isprint(buf[i])?buf[i]:'.');
 		data->buf[file->chp + 2] = buf[i];
@@ -3011,6 +3483,7 @@ static int di_writefile(file_t * fp, const char *buf, int len, int is_eof)
 	// number of bytes written
 	return len;
 end:
+	file->failed = 1;
 	return -err;
 }
 
@@ -3024,6 +3497,18 @@ static int di_format(endpoint_t * ep, const char *name, const char *id)
 
 	uint8_t idbuffer[5];
 	uint8_t *buf;
+
+	if (di_image_in_use(diep, NULL)) {
+		log_error("Can not format the disk, as an image on it is in use\n");
+		return CBM_ERROR_NO_PERMISSION;
+	}
+
+	// Files that are still open must not write to the new disk. Same as in a disk drive, where
+	// NEW closes all channels
+	File *open;
+	while ((open = di_find_writer(diep, NULL, NULL)) != NULL) {
+		open->access_mode = 0;
+	}
 
 	int len = strlen(name);
 
@@ -3287,28 +3772,44 @@ static int di_format(endpoint_t * ep, const char *name, const char *id)
 // di_delete_file
 // **************
 
-static void di_delete_file(di_endpoint_t * diep, slot_t * slot)
+// free all blocks in a block chain
+static void di_free_chain(di_endpoint_t *diep, uint8_t t, uint8_t s)
 {
-	uint8_t t, s;
-	log_debug("di_delete_file #%d <%s>\n", slot->in_sector, slot->filename);
-
-	slot->type = 0;		// mark as deleted
-	di_write_slot(diep, slot);
-
-	buf_t *b =NULL;
-	di_GETBUF(&b, diep);
-	
-	t = slot->start_track;
-	s = slot->start_sector;
-	while (t)		// follow chain for freeing blocks
-	{
+	buf_t *b = NULL;
+	if (di_GETBUF(&b, diep) != CBM_ERROR_OK) {
+		return;
+	}
+	// a damaged chain must not end in an endless loop
+	for (int n = diep->DI.Blocks; t != 0 && n > 0; n--) {
+		if (di_assert_ts(diep, t, s) != CBM_ERROR_OK) {
+			log_error("Illegal block %d/%d in file\n", t, s);
+			break;
+		}
 		di_block_free(diep, t, s);
-		di_MAPBUF(b, t, s);
+		if (di_MAPBUF(b, t, s) != CBM_ERROR_OK) {
+			break;
+		}
 		t = b->buf[0];
 		s = b->buf[1];
 	}
-	di_FLUSH_bam(diep);
 	di_FREBUF(&b);
+}
+
+static void di_delete_file(di_endpoint_t * diep, slot_t * slot)
+{
+	log_debug("di_delete_file #%d <%s>\n", slot->in_sector, slot->filename);
+
+	uint8_t type = slot->type;
+	slot->type = 0;		// mark as deleted
+	di_write_slot(diep, slot);
+
+	di_free_chain(diep, slot->start_track, slot->start_sector);
+	if ((type & FS_DIR_ATTR_TYPEMASK) == FS_DIR_TYPE_REL) {
+		// The super side sector is linked to the first side sector, and those are 
+		// all linked up to the last one
+		di_free_chain(diep, slot->ss_track, slot->ss_sector);
+	}
+	di_FLUSH_bam(diep);
 }
 
 // **********
@@ -3322,9 +3823,41 @@ static int di_scratch2(direntry_t * dirent)
 
 	di_endpoint_t *diep = de->ep;
 
+	if (di_image_in_use(diep, &parent->Slot)) {
+		log_error("Can not delete %s, as it is in use as disk image\n", dirent->name);
+		return CBM_ERROR_NO_PERMISSION;
+	}
+
+	// If the file is still open for writing, close it first. Otherwise closing it later would 
+	// write a directory entry for blocks that are free, or already used by another file
+	File *open;
+	while ((open = di_find_writer(diep, &parent->Slot, NULL)) != NULL) {
+		uint8_t t, s;
+		di_finish(diep, open, &t, &s);
+		di_read_slot(diep, &parent->Slot);
+	}
+
 	di_delete_file(diep, &parent->Slot);
 
 	return CBM_ERROR_OK;
+}
+
+// check if there is a file with the given name (in PETSCII)
+static bool di_name_exists(di_endpoint_t *diep, const char *name)
+{
+	slot_t slot;
+
+	di_first_slot(diep, &slot);
+	do {
+		if (di_read_slot(diep, &slot) != CBM_ERROR_OK) {
+			break;
+		}
+		if (slot.type != 0 && strncmp((const char*) slot.filename, name, 16) == 0) {
+			return true;
+		}
+	} while (di_next_slot(diep, &slot) == CBM_ERROR_OK);
+
+	return false;
 }
 
 // *********
@@ -3355,7 +3888,22 @@ static int di_move2(direntry_t * fromfile, file_t * todir, const char *toname, c
 
 	log_debug("di_rename (%s) to (%s)\n", fromdir->file.filename, toname);
 
+	if (*toname == 0) {
+		return CBM_ERROR_SYNTAX_NONAME;
+	}
+	if (strpbrk(toname, ":*?,") != NULL) {
+		return CBM_ERROR_SYNTAX_PATTERN;
+	}
+	if (diep->Ip->writable == 0) {
+		return CBM_ERROR_WRITE_PROTECT;
+	}
+
 	const char *nameto = conv_name_alloc(toname, cset, CHARSET_PETSCII);
+
+	if (di_name_exists(diep, nameto)) {
+		mem_free(nameto);
+		return CBM_ERROR_FILE_EXISTS;
+	}
 
 	// fromfile is known and we have the slot already
 	slot = &fromdir->Slot;
@@ -3367,6 +3915,14 @@ static int di_move2(direntry_t * fromfile, file_t * todir, const char *toname, c
 	memset(slot->filename, 0xA0, 16);	// fill filename with $A0
 	memcpy(slot->filename, nameto, n);
 	di_write_slot(diep, slot);
+
+	// a file that is open for writing writes the directory entry on close
+	File *open;
+	for (int i = 0; (open = reg_get(&diep->base.files, i)) != NULL; i++) {
+		if (di_same_slot(&open->Slot, slot)) {
+			memcpy(open->Slot.filename, slot->filename, 16);
+		}
+	}
 
 	mem_free(nameto);
 	return CBM_ERROR_OK;
@@ -3390,9 +3946,13 @@ static size_t di_realsize2(direntry_t * dirent)
 	buf_t *b = NULL;
 	di_GETBUF(&b, de->ep);
 
-	// each block is 254 data bytes
-	do {
-		di_REUSEFLUSHMAP(b, next_t, next_s);
+	// each block is 254 data bytes. A damaged chain must not end in an endless loop
+	int n;
+	for (n = de->ep->DI.Blocks; n > 0; n--) {
+		if (di_REUSEFLUSHMAP(b, next_t, next_s) != CBM_ERROR_OK) {
+			n = 0;
+			break;
+		}
 		next_t = b->buf[0];
 		next_s = b->buf[1];
 		if (next_t == 0) {
@@ -3401,12 +3961,16 @@ static size_t di_realsize2(direntry_t * dirent)
 		}
 		len += 254;
 	}
-	while (1);
+	di_FREBUF(&b);
 
-	//f->next_track = next_t;
-	//f->next_sector = next_s;
+	if (n == 0) {
+		log_error("Block chain of file %s is damaged\n", dirent->name);
+		return 0;
+	}
 
-	len += next_s - 1;
+	if (next_s > 0) {
+		len += next_s - 1;
+	}
 
 	log_debug("Found length of %d for file %s\n", len, dirent->name);
 
@@ -3438,16 +4002,7 @@ di_create(file_t * dirp, file_t ** newfile, const char *pattern, charset_t cset,
 	// validate name for Dxx correctness
 	// note that path separators are allowed, as the CBM drives happily created
 	// files with '/' in them.
-	if (strchr(pattern, ':') != NULL) {
-		return CBM_ERROR_SYNTAX_PATTERN;
-	}
-	if (strchr(pattern, '*') != NULL) {
-		return CBM_ERROR_SYNTAX_PATTERN;
-	}
-	if (strchr(pattern, '?') != NULL) {
-		return CBM_ERROR_SYNTAX_PATTERN;
-	}
-	if (strchr(pattern, ',') != NULL) {
+	if (strpbrk(pattern, ":*?,") != NULL) {
 		return CBM_ERROR_SYNTAX_PATTERN;
 	}
 
@@ -3508,9 +4063,7 @@ di_create(file_t * dirp, file_t ** newfile, const char *pattern, charset_t cset,
 		return di_discard_file(file, rv);
 	}
 
-	if (di_cmd == FS_OPEN_AP) {
-		di_pos_append(diep, file);
-	} else if (di_cmd == FS_OPEN_RD || di_cmd == FS_OPEN_RW) {
+	if (di_cmd == FS_OPEN_RD || di_cmd == FS_OPEN_RW) {
 		di_pos_start(diep, file, 1);
 	} else {
 		di_pos_start(diep, file, 0);
@@ -3569,11 +4122,23 @@ static int di_readfile(file_t * fp, char *retbuf, int len, int *eof, charset_t o
 	File *file = (File *) fp;
 	log_debug("di_readfile(%p fp=%p len=%d\n", diep, file, len);
 
+	if (file->img_blocks != NULL) {
+		rv = di_image_access(file, retbuf, NULL, len);
+		if (rv >= 0 && file->img_pos >= file->img_size) {
+			*eof = READFLAG_EOF;
+		}
+		return rv;
+	}
+
 	if (fp->dirstate != DIRSTATE_NONE) {
 		// directory
 		//rv = di_read_dir_entry(diep, file, retbuf, len, outcset, eof);
 		rv = CBM_ERROR_FAULT;
 	} else {
+		if (file->access_mode == 0) {
+			// file has been closed by a scratch or format
+			rv = -CBM_ERROR_FILE_NOT_OPEN;
+		} else
 		if (file->access_mode == FS_BLOCK) {
 			return di_read_block(diep, file, retbuf, len, eof);
 		} else {
@@ -3595,6 +4160,16 @@ static void di_free(void)
 	// be in another image, and thus may free that endpoint as well. So always
 	// take a new look at what is left in the registry.
 	while ((diep = reg_get(&di_endpoint_registry, 0)) != NULL) {
+
+		// An image in another image must be freed before the outer one, as it still needs
+		// its image file there. (there is always one that has no image in use)
+		di_endpoint_t *next;
+		for (int i = 0; (next = reg_get(&di_endpoint_registry, i)) != NULL; i++) {
+			if (!di_image_in_use(next, NULL)) {
+				diep = next;
+				break;
+			}
+		}
 
 		// make sure it is only free'd below
 		diep->base.is_assigned = 1;
@@ -3796,26 +4371,12 @@ static void di_print_block(di_endpoint_t * diep, int pos)
 // di_close_fd
 // ***********
 
-static cbm_errno_t di_close_fd(di_endpoint_t * diep, File * f, uint8_t *tr, uint8_t *se)
+// write everything that is still open to the image, the file can not be used afterwards
+static cbm_errno_t di_finish(di_endpoint_t * diep, File * f, uint8_t *tr, uint8_t *se)
 {
 	uint8_t t, s, p;
 	cbm_errno_t err = CBM_ERROR_OK;
 
-	log_debug
-	    ("di_close_fd: diep=%p Closing file %p (%s) access mode = %d\n",
-	     diep, f, f->file.filename, f->access_mode);
-
-	mem_free(f->file.filename);
-	mem_free(f->dospattern);
-
-	if (f->access_mode == 0) {
-		// no access mode - not opened, so just return
-		// happens after handler gets an error from di_open
-		di_FREBUF(&f->data);
-		di_FREBUF(&f->side);
-		di_FREBUF(&f->super);
-		return CBM_ERROR_OK;
-	}
 	// make sure cht/chs are valid
 //  if (!di_update_chx(diep, f, 0)) {
 	// not EOF, i.e. cht is not zero
@@ -3845,8 +4406,17 @@ static cbm_errno_t di_close_fd(di_endpoint_t * diep, File * f, uint8_t *tr, uint
 				track, sector);
 		}
 #endif
-		di_write_slot(diep, &f->Slot);	// Save new status of directory entry
-		log_debug("%p: Status of directory entry saved\n", diep);
+		if (f->access_mode == FS_OPEN_OW && f->failed) {
+			// new file is not complete, so keep the previous one
+			log_info("Overwriting failed, keeping the previous file\n");
+			di_free_chain(diep, f->Slot.start_track, f->Slot.start_sector);
+		} else {
+			di_write_slot(diep, &f->Slot);	// Save new status of directory entry
+			log_debug("%p: Status of directory entry saved\n", diep);
+			if (f->access_mode == FS_OPEN_OW) {
+				di_free_chain(diep, f->old_track, f->old_sector);
+			}
+		}
 		di_FLUSH_bam(diep);	// Save BAM status
 		log_debug("%p: BAM saved.\n", diep);
 		di_fsync(diep->Ip);
@@ -3879,6 +4449,28 @@ static cbm_errno_t di_close_fd(di_endpoint_t * diep, File * f, uint8_t *tr, uint
 		log_debug("Closing read only file, no sync required.\n");
 	}
 //  } // end if update_chx
+
+	f->access_mode = 0;
+	return err;
+}
+
+static cbm_errno_t di_close_fd(di_endpoint_t * diep, File * f, uint8_t *tr, uint8_t *se)
+{
+	cbm_errno_t err = CBM_ERROR_OK;
+
+	log_debug
+	    ("di_close_fd: diep=%p Closing file %p (%s) access mode = %d\n",
+	     diep, f, f->file.filename, f->access_mode);
+
+	mem_free(f->file.filename);
+	mem_free(f->dospattern);
+
+	// No access mode - not opened, happens after handler gets an error from di_open.
+	// A disk image is always written directly, and has a fixed size
+	if (f->access_mode != 0 && f->img_blocks == NULL) {
+		err = di_finish(diep, f, tr, se);
+	}
+	mem_free(f->img_blocks);
 
 	di_FREBUF(&f->data);
 	di_FREBUF(&f->side);
@@ -4147,9 +4739,20 @@ static int di_img_open2(direntry_t *dirent, openpars_t *pars, int opentype, file
 	openpars_t imgpars;
 	openpars_init_options(&imgpars);
 
-	// TODO: write protect handling. parent_de should have writable set, so we can propagate this
-
-	int rv = de->parent_de->handler->open2(de->parent_de, &imgpars, FS_OPEN_RW, &imgfp);
+	// first try to open it to read and write. If that is not possible, the image can only be read
+	int rv = CBM_ERROR_FAULT;
+	for (int writable = 1; rv != CBM_ERROR_OK && writable >= 0; writable--) {
+		if (de->parent_de->handler == &di_file_handler) {
+			// a disk image within a disk image
+			rv = di_image_open(de->parent_de, writable, &imgfp);
+		} else {
+			rv = de->parent_de->handler->open2(de->parent_de, &imgpars, 
+						writable ? FS_OPEN_RW : FS_OPEN_RD, &imgfp);
+			if (rv == CBM_ERROR_OK && !writable) {
+				imgfp->writable = 0;
+			}
+		}
+	}
 	if (rv != CBM_ERROR_OK) {
 		return rv;
 	}
@@ -4216,14 +4819,21 @@ static int di_img_open2(direntry_t *dirent, openpars_t *pars, int opentype, file
 }
 
 /*
- * note that we just return OK, to trick the algorithm ignoring that the filename
- * contained a "/" - in a Dxx image, files with "/" are completely allowed
+ * In a Dxx image files with a "/" in the name are completely allowed. So unless the first part 
+ * of the path is a disk image in this image, we return that the rest is the filename.
  */
 static int di_resolve2(const char **pattern, charset_t cset, file_t **inoutdir) {
-	(void) pattern;
-	(void) cset;
-	(void) inoutdir;
-	return CBM_ERROR_FILE_EXISTS;
+
+	// use a new directory for the scan, to not change the position in the given one
+	file_t *dir = di_root((*inoutdir)->endpoint);
+	dir->handler = &di_img_file_handler;
+
+	bool subdir = resolve_is_subdir(dir, *pattern, cset);
+
+	dir->handler->fclose(dir, NULL, NULL);
+
+	// on DIR_NOT_FOUND the resolver scans the directory and opens the image
+	return subdir ? CBM_ERROR_DIR_NOT_FOUND : CBM_ERROR_FILE_EXISTS;
 }
 
 // ----------------------------------------------------------------------------------

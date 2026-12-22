@@ -98,6 +98,11 @@ static int8_t relfile_rw_record(cmdbuf_t *buffer, uint8_t is_write) {
 	rv = relfile_send_position(buffer, channel);
 
 	if (is_write) {
+		if (rv != CBM_ERROR_OK && rv != CBM_ERROR_RECORD_NOT_PRESENT) {
+			// a record that is not present is added by the write. But with any other error 
+			// the data could end up in the wrong record
+			debug_printf("rw_record: position failed with %d\n", rv);
+		} else
 		rv = buffer_write_buffer(channel, buffer->real_endpoint, 
 				buffer->pos_of_record, buffer->recordlen);
 	} else {
@@ -290,8 +295,11 @@ int8_t relfile_put(void *pdata, int8_t channelno,
 				buffer->wptr++;
 				buffer->cur_pos_in_record++;
 			}
-			// write current record
-			relfile_rw_record(buffer, 1);
+			// write current record, and report when that fails (e.g. disk is full)
+			int8_t werr = relfile_rw_record(buffer, 1);
+			if (err == CBM_ERROR_OK) {
+				err = werr;
+			}
 			buffer->buf_recordno++;
 			buffer->pos_of_record = 0;
 			buffer->pflag = 0;

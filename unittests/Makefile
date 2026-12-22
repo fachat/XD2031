@@ -1,6 +1,6 @@
 
 # Note: "curl" is not included; it does not compile with the current provider API
-DIRS=name resolver common drives server firmware
+DIRS=name resolver common drives server firmware xdshell
 
 all:
 	@rc=0; for d in $(DIRS); do $(MAKE) --no-print-directory -C $$d || rc=1; done; exit $$rc

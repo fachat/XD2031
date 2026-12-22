@@ -75,6 +75,8 @@ static const char *names[] = {
 	"/f1", "/sub/f2", "//f1", "..//..", "../f1", "../secret", "../../secret", "/../secret", "../*",
 	"link", "dirlink", "dirlink/", "dirlink/*", "dirlink/secret", "dangling", "up/secret", 
 	"loop", "loop/x", "disk", "disk/", "disk/*", "disk/a", "disk/a/b", "disk/..", "disk/../f1",
+	"outer", "outer/inner", "outer/inner/a", "outer.d81/inner.d64/b", "outer/*", "outer/inner/*",
+	"inner", "inner/a", "inner.d64", "inner/..", "x", 
 	"disk.d64", "disk.d64/a", "/disk/a", "bad.d64", "bad.d64/x", "x.p00", "short.s00", "typed", 
 	"typed,s", "f1,p", "a,b", "=", "a=b",
 	"averylongfilenamethatdoesnotfitintoadiskimageandisalsolongerthananythingelse",
@@ -200,6 +202,62 @@ static void shell(const char *cmd) {
 	}
 }
 
+// a disk image with another one in it. This is the same for each session, so it is only created once
+#define	OUTER_SIZE	819200
+#define	INNER_SIZE	174848
+static char outer[OUTER_SIZE];
+
+static void check(const char *what, int rv) {
+	if (rv != CBM_ERROR_OK) {
+		fprintf(stderr, "%s: error %d\n", what, rv);
+		exit(2);
+	}
+}
+
+static void create_outer() {
+	static const char zero[200];
+	char out[10];
+	int outlen = 0;
+	drive_and_name_t lastdrv;
+	drive_and_name_init(&lastdrv);
+
+	host_write("outer.d81", outer, OUTER_SIZE);
+	cmd_init();
+	check("assign", cmd_assign_cmdline("1:=fs:outer.d81", CHARSET_ASCII));
+	check("format", cmd_format("\0\1outer\0\377id", 12, CHARSET_ASCII));
+	check("open", cmd_open_file(2, "\0\1inner.d64", 12, CHARSET_ASCII, &lastdrv, out, &outlen, FS_OPEN_WR));
+	for (int pos = 0; pos < INNER_SIZE; pos += sizeof(zero)) {
+		int n = INNER_SIZE - pos < (int) sizeof(zero) ? INNER_SIZE - pos : (int) sizeof(zero);
+		check("write", cmd_write(2, FS_WRITE, zero, n));
+	}
+	check("close", cmd_close(2, out, &outlen));
+	check("assign", cmd_assign_cmdline("2:=fs:outer.d81/inner.d64", CHARSET_ASCII));
+	check("format", cmd_format("\0\2inner\0\377id", 12, CHARSET_ASCII));
+	cmd_free();
+}
+
+// Use a process for this, so that all sessions start with the same state
+static void prepare_outer() {
+	fflush(stdout);
+	pid_t pid = fork();
+	if (pid == 0) {
+		mem_init();
+		if (freopen("/dev/null", "w", stdout) == NULL) {
+			exit(2);
+		}
+		create_outer();
+		exit(0);
+	}
+	int status = 0;
+	waitpid(pid, &status, 0);
+	check("create image", status == 0 ? CBM_ERROR_OK : CBM_ERROR_FAULT);
+
+	FILE *f = fopen("outer.d81", "rb");
+	check("read", f != NULL && fread(outer, 1, OUTER_SIZE, f) == OUTER_SIZE ? CBM_ERROR_OK : CBM_ERROR_READ);
+	fclose(f);
+	unlink("outer.d81");
+}
+
 static void prepare() {
 	shell("rm -rf root outside secret && mkdir -p root/sub/deep outside");
 	host_write("secret", SECRET, strlen(SECRET));
@@ -212,6 +270,7 @@ static void prepare() {
 	host_write("root/bad.d64", "x", 1);
 	shell("cd root && ln -s ../secret link && ln -s ../outside dirlink && ln -s ../newfile dangling"
 		" && ln -s .. up && ln -s loop loop");
+	host_write("root/outer.d81", outer, OUTER_SIZE);
 	host_write("root/disk.d64", "", 0);
 	if (truncate("root/disk.d64", 174848) != 0) {
 		perror("disk.d64");
@@ -243,6 +302,7 @@ static int session(unsigned int seed) {
 	cmd_set_limit("root");
 	cmd_assign_cmdline("0:=fs:root", CHARSET_ASCII);
 	cmd_assign_cmdline("1:=fs:root/disk.d64", CHARSET_ASCII);
+	cmd_assign_cmdline("2:=fs:root/outer.d81/inner.d64", CHARSET_ASCII);
 	in_device_t *td = in_device_init(fds[1], fds[1], 0);
 
 	int rv = 0;
@@ -289,6 +349,8 @@ int main(int argc, char *argv[]) {
 		perror(tmpdir);
 		return 2;
 	}
+
+	prepare_outer();
 
 	for (int i = 0; i < sessions; i++, seed++) {
 		// each one is a process of its own, so a crash only ends this one
