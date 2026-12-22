@@ -1,0 +1,78 @@
+/****************************************************************************
+
+    xd2031 filesystem server - curses shell
+    Runs the server and talks to it
+
+    This program is free software; you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation; either version 2 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program; if not, write to the Free Software
+    Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+
+****************************************************************************/
+
+#ifndef XDSHELL_SERVER_H
+#define XDSHELL_SERVER_H
+
+#include <stdbool.h>
+#include <sys/types.h>
+
+#include "settings.h"
+
+typedef enum {
+	SRV_STOPPED,
+	SRV_STARTING,		// started, but not listening yet, e.g. waits for the device
+	SRV_RUNNING,
+	SRV_STOPPING
+} srv_state_t;
+
+// events returned by server_tick(), ORed
+#define	SRV_EV_CHANGED	1	// new log output or new state
+#define	SRV_EV_READY	2	// the server now accepts commands
+#define	SRV_EV_EXIT	4	// the server has ended
+
+srv_state_t server_state(void);
+pid_t server_pid(void);
+
+// file descriptor to wait for log output, or -1
+int server_log_fd(void);
+
+// Start the server. The drives are not assigned yet, this can be done after SRV_EV_READY
+// returns false if not possible, see server_error()
+bool server_start(const settings_t *s);
+
+// Ask the server to end. This takes some time, wait for SRV_EV_EXIT
+void server_stop(void);
+
+// Has to be called regularly. Does not block
+int server_tick(void);
+
+// Send a line to the console of the server
+void server_command(const char *cmd);
+
+// Assign a location to a drive, or un-assign the drive if loc is NULL
+// returns false on error, see server_error()
+bool server_assign(int drive, const char *loc);
+
+// Text for the last problem
+const char *server_error(void);
+
+// true if the last server_assign() has failed because the server did not answer in time
+bool server_no_answer(void);
+
+// The log. Line 0 is the oldest one that is still available
+int server_log_num(void);
+const char *server_log_line(int n);
+
+// Add own messages to the log
+void server_log_add(const char *line);
+
+#endif

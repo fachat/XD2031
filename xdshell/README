@@ -1,0 +1,82 @@
+
+XDSHELL - a shell for the xdserver
+==================================
+
+xdshell runs the xdserver in a terminal. It shows the drives and the log of the server, 
+and allows to assign drives while the server is running.
+
+
+BUILD
+-----
+
+Type "make" here, or "make xdshell" in the main directory. It needs ncurses, like the 
+server. The server must be compiled as well, see ../pcserver/README.
+
+
+RUN
+---
+
+	./xdshell [-c <file>] [-n]
+
+	-c <file>	keep the settings in this file, instead of ~/.xdshell
+	-n		do not start the server automatically
+
+The server is searched in the directory of xdshell, in ../pcserver, and then in the PATH.
+A different one can be set in the options.
+
+
+KEYS
+----
+
+Main screen:
+
+	a <drive>	assign a drive. Opens the file selector
+	u <drive>	un-assign a drive
+	f		edit the list of favorites
+	o		options: device, run directory, X-commands...
+	s		start or stop the server
+	R		restart the server, needed after most options have been changed
+	:		send a command to the server, e.g. ":dump" or ":help"
+	l		show the complete log
+	q		stop the server and quit (also Ctrl-C, but without asking)
+
+File selector. It shows directories and disk images (*.dNN):
+
+	Up/Down...	move
+	Return		open a directory, or select a disk image. Use the first entry to 
+			select the directory that is currently shown
+	Space		select a directory or disk image without opening it
+	Left/Right	parent directory / open directory
+	r		list of recently used locations
+	f		list of favorites
+	e		enter a path, or an internet address like "ftp:host/path"
+	.		show hidden files
+	Esc, q		back
+
+Lists of recent locations and favorites:
+
+	Up/Down, Return	select a location
+	0-9		directly select one of the first ten locations
+	d		delete (only when editing the favorites from the main screen)
+	n		new favorite, opens the file selector (same)
+	Esc, q		back
+
+So "a 0 r 1" assigns the location that has been used before the current one to drive 0.
+
+
+NOTES
+-----
+
+- All settings, the assigned drives, and both lists are saved at once when they are changed. 
+  When xdshell is started again, the drives are assigned as before. If one of them can 
+  not be assigned, the reason is shown but it stays in the settings.
+- The server does not read ~/.xdconfig when it is started by xdshell. Set it as "Server config" 
+  in the options if you need it. Drives assigned in that file are not shown in xdshell. 
+  Neither are drives that are assigned from the Commodore side.
+- By default the server assigns the current directory to drive 0. xdshell removes this if there 
+  is no drive 0 in the settings.
+- X-commands are given to the server as command line parameters, so they need a restart.
+- The drives are assigned using the tools socket (~/.xdtools), like xdcmd does. So xdcmd can be 
+  used at the same time. To run two servers, use a different tools socket and a different
+  settings file for the second one.
+- As the path is sent in a single packet, it can not be longer than about 245 bytes.
