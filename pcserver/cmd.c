@@ -194,8 +194,10 @@ int cmd_open_file(int tfd, const char *inname, int namelen, charset_t cset, driv
 	    // note: may modify names.trg.name in-place
 	    rv = resolve_endpoint(&names[0], cset, is_privileged, &ep);
 	    if (rv == CBM_ERROR_OK) {
-		dir = endpoint_root(ep);
-		rv = resolve_dir((const char**)&names[0].name, cset, &dir);
+		rv = resolve_root(ep, &dir);
+		if (rv == CBM_ERROR_OK) {
+			rv = resolve_dir((const char**)&names[0].name, cset, &dir);
+		}
 		if (rv == CBM_ERROR_OK) {
 			// now resolve the actual filename
 			rv = resolve_open(dir, names, cset, &pars, cmd, &fp);
@@ -209,16 +211,21 @@ int cmd_open_file(int tfd, const char *inname, int namelen, charset_t cset, driv
 					rv = CBM_ERROR_OPEN_REL;
 				}
 				fp->openmode = cmd;
-				channel_set(tfd, fp);
+				if (!channel_set(tfd, fp)) {
+					fp->handler->fclose(fp, NULL, NULL);
+					outln = 0;
+					rv = CBM_ERROR_NO_CHANNEL;
+				}
 			}
 		}
 	    }
 	}
 	if (rv != CBM_ERROR_OK && rv != CBM_ERROR_OPEN_REL) {
 		log_rv(rv);
-		if (dir) {
-			dir->handler->fclose(dir, NULL, NULL);
-		}
+	}
+	if (dir != NULL) {
+		// an opened file does not need its directory anymore
+		dir->handler->fclose(dir, NULL, NULL);
 	}
 
 	*outlen = outln;
@@ -273,7 +280,9 @@ int cmd_read(int tfd, char *outbuf, int *outlen, int *readflag, charset_t outcse
 			direntry_t *direntry;
 			rv = resolve_scan(fp, chan->searchpattern, chan->num_pattern, outcset, true, &direntry, readflag);
 			if (!rv) {
-				rv = dir_fill_entry_from_direntry(outbuf, outcset, lastdrv->drive, direntry, 
+				// drives 10 and up are named drives without a number
+				int drive = (chan->searchdrv >= 0 && chan->searchdrv < 10) ? chan->searchdrv : lastdrv->drive;
+				rv = dir_fill_entry_from_direntry(outbuf, outcset, drive, direntry, 
 						MAX_BUFFER_SIZE-FSP_DATA);
 				direntry->handler->declose(direntry);
 	
@@ -286,6 +295,9 @@ int cmd_read(int tfd, char *outbuf, int *outlen, int *readflag, charset_t outcse
 					}
 				}
 
+			} else {
+				// mark as error for below, as for readfile()
+				rv = -rv;
 			}
 		} else {
 		    	rv = fp->handler->readfile(fp, outbuf, MAX_BUFFER_SIZE-FSP_DATA, readflag, outcset);
@@ -368,6 +380,8 @@ int cmd_close(int tfd, char *outbuf, int *outlen) {
 
 	int rv = CBM_ERROR_FILE_NOT_OPEN;
 	
+	// default reply data when the file is not open
+	memset(outbuf, 0, 2);
 	*outlen = 2;
 
 	file_t *fp = channel_to_file(tfd);
@@ -508,12 +522,22 @@ static int drive_scan_next(drive_and_name_t *dnt, charset_t cset,
        	rv = resolve_endpoint(&dnt[idx], cset, is_privileged, &ep);
 	dnt[idx].drive= searchdrv;
 	if (rv == CBM_ERROR_OK) {
-		file_t *fp = endpoint_root(ep); //ep->ptype->root(ep);
+		file_t *fp = NULL;
 
-		rv = resolve_dir((const char **)&dnt[idx].name, cset, &fp);
+		rv = resolve_root(ep, &fp);
+		if (rv == CBM_ERROR_OK) {
+			rv = resolve_dir((const char **)&dnt[idx].name, cset, &fp);
+		}
 		if (rv == CBM_ERROR_OK) {
 			fp->openmode = FS_OPEN_DR;
+			if (chan->fp != NULL) {
+				// done with the directory of the previous drive
+				chan->fp->handler->fclose(chan->fp, NULL, NULL);
+			}
 			chan->fp = fp;
+		} else
+		if (fp != NULL) {
+			fp->handler->fclose(fp, NULL, NULL);
 		}
 	}
 	if (rv != CBM_ERROR_OK) {
@@ -537,14 +561,22 @@ int cmd_open_dir(int tfd, const char *inname, int namelen, charset_t cset, drive
 	
 	    	log_info("Open directory for drive: %d (%s), path='%s'\n", names[0].drive, names[0].drivename, names[0].name);
 
-	    	channel_set(tfd, NULL);
-		chan_t *chan = channel_get(tfd);
+	    	if (channel_set(tfd, NULL)) {
+			chan_t *chan = channel_get(tfd);
 
-		chan->searchpattern = dnt;
-		chan->num_pattern = num_files;
-		chan->searchdrv = -1;
+			// is freed with the channel
+			chan->searchpattern = dnt;
+			chan->num_pattern = num_files;
+			chan->searchdrv = -1;
 
-		rv = drive_scan_next(dnt, cset, chan, lastdrv->drive);
+			rv = drive_scan_next(dnt, cset, chan, lastdrv->drive);
+			if (rv != CBM_ERROR_OK) {
+				channel_free(tfd);
+			}
+		} else {
+			drive_and_name_free(dnt, num_files);
+			rv = CBM_ERROR_NO_CHANNEL;
+		}
 	}
 	if (rv != CBM_ERROR_OK) {
 		log_rv(rv);
@@ -562,8 +594,10 @@ static int delete_name(drive_and_name_t *name, charset_t cset, endpoint_t **epp,
 	file_t *dir = NULL;
 
 	if (rv == CBM_ERROR_OK) {
-		dir = endpoint_root(ep); // ep->ptype->root(ep);
-		rv = resolve_dir((const char**)&name->name, cset, &dir);
+		rv = resolve_root(ep, &dir);
+		if (rv == CBM_ERROR_OK) {
+			rv = resolve_dir((const char**)&name->name, cset, &dir);
+		}
 		while (rv == CBM_ERROR_OK) {
 			// now resolve the actual filenames
 			direntry_t *dirent = NULL;
@@ -571,22 +605,25 @@ static int delete_name(drive_and_name_t *name, charset_t cset, endpoint_t **epp,
 					&dirent, NULL);
 			if (dirent) {
 				log_info("DELETE(%s / %s)\n", dir->filename, dirent->name);
+				int err = CBM_ERROR_FAULT;
 				if (isrmdir) {
 					// do a "RMDIR"
 					if (dirent->handler->rmdir2) {
-						dirent->handler->rmdir2(dirent);
+						err = dirent->handler->rmdir2(dirent);
 					} else {
 						log_error("Unable to RMDIR %s\n", dirent->name);
 					}
 				} else {
 					// do a "DELETE"
 					if (dirent->handler->scratch2) {
-						dirent->handler->scratch2(dirent);
+						err = dirent->handler->scratch2(dirent);
 					} else {
 						log_error("Unable to DELETE %s\n", dirent->name);
 					}
 				}
-				(*outdeleted)++;
+				if (err == CBM_ERROR_OK) {
+					(*outdeleted)++;
+				}
 				dirent->handler->declose(dirent);
 			}
 		}
@@ -641,8 +678,10 @@ static int mkdir_name(drive_and_name_t *name, charset_t cset, openpars_t *pars, 
 	file_t *dir = NULL;
 
 	if (rv == CBM_ERROR_OK) {
-		dir = endpoint_root(ep); // ep->ptype->root(ep);
-		rv = resolve_dir((const char**)&name->name, cset, &dir);
+		rv = resolve_root(ep, &dir);
+		if (rv == CBM_ERROR_OK) {
+			rv = resolve_dir((const char**)&name->name, cset, &dir);
+		}
 		if (rv == CBM_ERROR_OK) {
 			rv = resolve_open(dir, name, cset, pars, FS_MKDIR, NULL);
 		}
@@ -694,7 +733,7 @@ int cmd_chdir(const char *inname, int inlen, charset_t cset) {
 	    if (num_files == 1) {
 
 		int drive = names[0].drive;
-		char *name = names[0].name;
+		char *name = (char*) names[0].name;
 
 		log_debug("Chdir on server drive: %d:%s\n", drive, name);
 		
@@ -747,8 +786,10 @@ int cmd_move(const char *inname, int namelen, charset_t cset) {
 		    if (srcep == trgep) {
 
 			// find the source file
-			srcdir = endpoint_root(srcep); // srcep->ptype->root(srcep);
-			rv = resolve_dir((const char**)&names[1].name, cset, &srcdir);
+			rv = resolve_root(srcep, &srcdir);
+			if (rv == CBM_ERROR_OK) {
+			    rv = resolve_dir((const char**)&names[1].name, cset, &srcdir);
+			}
 
 			if (rv == CBM_ERROR_OK) {
 			    // now resolve the actual source filename into dirent
@@ -757,8 +798,10 @@ int cmd_move(const char *inname, int namelen, charset_t cset) {
 			    if (rv == CBM_ERROR_OK && dirent) {
 		
 				// find the target directory	
-				trgdir = endpoint_root(trgep); // trgep->ptype->root(trgep);
-				rv = resolve_dir((const char**)&names[0].name, cset, &trgdir);
+				rv = resolve_root(trgep, &trgdir);
+				if (rv == CBM_ERROR_OK) {
+				    rv = resolve_dir((const char**)&names[0].name, cset, &trgdir);
+				}
 
 				if (rv == CBM_ERROR_OK) {
 
@@ -767,10 +810,14 @@ int cmd_move(const char *inname, int namelen, charset_t cset) {
 				    } else {
 					rv = CBM_ERROR_FAULT;
 				    }
+				}
+				if (trgdir != NULL) {
 				    trgdir->handler->fclose(trgdir, NULL, NULL);
 				}
 				dirent->handler->declose(dirent);
 			    }
+			}
+			if (srcdir != NULL) {
 			    srcdir->handler->fclose(srcdir, NULL, NULL);
 			}
 		    } else {
@@ -802,13 +849,19 @@ static int copy_file(file_t *tofile, drive_and_name_t *name, charset_t cset) {
 	if (rv == CBM_ERROR_OK) {
 
 	    // find the target directory	
-	    srcdir = endpoint_root(srcep); // srcep->ptype->root(srcep);
-	    rv = resolve_dir((const char**)&name->name, cset, &srcdir);
+	    rv = resolve_root(srcep, &srcdir);
+	    if (rv == CBM_ERROR_OK) {
+		rv = resolve_dir((const char**)&name->name, cset, &srcdir);
+	    }
 
 	    if (rv == CBM_ERROR_OK) {
 			
 		rv = resolve_open(srcdir, name, cset, &pars, FS_OPEN_RD, &fromfile);
 
+		if (rv == CBM_ERROR_OPEN_REL) {
+			// is an ok status for a REL file
+			rv = CBM_ERROR_OK;
+		}
 		if (rv == CBM_ERROR_OK) {
 			// read file is open, can do the copy
 			char buffer[8192];
@@ -833,6 +886,11 @@ static int copy_file(file_t *tofile, drive_and_name_t *name, charset_t cset) {
 						rv = -wlen;
 						break;
 					}
+					if (wlen == 0) {
+						// no progress, so do not try forever
+						rv = CBM_ERROR_WRITE_ERROR;
+						break;
+					}
 					nwritten += wlen;
 				}
 			} while ((rv == CBM_ERROR_OK) 
@@ -840,6 +898,8 @@ static int copy_file(file_t *tofile, drive_and_name_t *name, charset_t cset) {
 
 			fromfile->handler->fclose(fromfile, NULL, NULL);
 		}
+	    }
+	    if (srcdir != NULL) {
 		srcdir->handler->fclose(srcdir, NULL, NULL);
 	    }
 	    provider_cleanup(srcep);
@@ -871,8 +931,10 @@ int cmd_copy(const char *inname, int namelen, charset_t cset) {
 	    if (rv == CBM_ERROR_OK) {
 
 		// find the target directory	
-		trgdir = endpoint_root(trgep); // trgep->ptype->root(trgep);
-		rv = resolve_dir((const char**)&names[0].name, cset, &trgdir);
+		rv = resolve_root(trgep, &trgdir);
+		if (rv == CBM_ERROR_OK) {
+		    rv = resolve_dir((const char**)&names[0].name, cset, &trgdir);
+		}
 
 		if (rv == CBM_ERROR_OK) {
 			
@@ -891,7 +953,9 @@ int cmd_copy(const char *inname, int namelen, charset_t cset) {
 			fp->handler->fclose(fp, NULL, NULL);
 		    }
 		}
-		trgdir->handler->fclose(trgdir, NULL, NULL);
+		if (trgdir != NULL) {
+		    trgdir->handler->fclose(trgdir, NULL, NULL);
+		}
 
 		provider_cleanup(trgep);
 	    }

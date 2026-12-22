@@ -323,6 +323,18 @@ R_OK='.'	# no errors found, no errors expected
 R_NOEXP='o'	# no errors found, but errors were expected
 R_EXP='x'	# expected errors found
 R_ERR='X'	# unexpected errors found
+R_KNOWN='k'	# errors found, but script is listed in known_failures
+R_FIXED='p'	# no errors found, but script is listed in known_failures
+
+# known_failures lists scripts that are known to fail, one per line with a reason:
+#	<script> <reason>
+CNT_FAILED=0
+CNT_KNOWN=0
+CNT_FIXED=0
+
+function is_known_failure() {
+	test -f $THISDIR/known_failures && grep -q "^$1[[:space:]]" $THISDIR/known_failures
+}
 
 for script in $TESTSCRIPTS; do
 
@@ -517,6 +529,30 @@ for script in $TESTSCRIPTS; do
 		rm -f $TMPDIR/$script;
 	fi
 
+	# the server ends by itself when the firmware is gone
+	if test "x$DEBUG" = "x"; then
+		wait $SERVERPID
+		SERVERRC=$?
+		if test $SERVERRC -ne 0; then
+			echo ">>> Server ended with error $SERVERRC" >&5
+			CNT_ERROR=$(($CNT_ERROR+1))
+			R=${R_ERR}
+		fi
+	fi
+
+	if is_known_failure $script; then
+		if [ "$R" = "${R_ERR}" ]; then
+			R=${R_KNOWN}
+			CNT_KNOWN=$(($CNT_KNOWN+1))
+		else
+			R=${R_FIXED}
+			CNT_FIXED=$(($CNT_FIXED+1))
+		fi
+	elif [ "$R" = "${R_ERR}" ]; then
+		CNT_FAILED=$(($CNT_FAILED+1))
+		FAILED_SCRIPTS="$FAILED_SCRIPTS $script"
+	fi
+
 	if [ $QUIET -eq 2 ]; then
 		echo -n "$R" >&6
 	fi
@@ -526,6 +562,10 @@ if [ $QUIET -eq 2 ]; then
 	echo >&6
 fi
 echo "$CNT_TOTAL scripts executed, $CNT_EXPECTED expected diffs, $CNT_NOEXPECTED diffs not found, $CNT_ERROR errors!" >&6
+echo "$CNT_FAILED scripts failed, $CNT_KNOWN known failures, $CNT_FIXED known failures now pass" >&6
+if test $CNT_FAILED -gt 0; then
+	echo "FAILED:$FAILED_SCRIPTS" >&6
+fi
 
 if test $CLEAN -ge 2; then
 	echo "Cleaning up directory $TMPDIR"
@@ -550,3 +590,6 @@ else
 	echo "Find debug info in $TMPDIR" >&5
 fi;
 
+# let the caller (make) know
+test $CNT_FAILED -eq 0
+exit $?

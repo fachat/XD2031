@@ -36,7 +36,9 @@ extern int mu_numerr;
 
 void mu_init(int argc, const char *argv[]);
 void mu_add(const char *name, void (*test) (void));
-void mu_run(void);
+
+// returns the number of failed test cases, i.e. 0 when all is ok
+int mu_run(void);
 
 // generic functions
 void mulog_log(mulog_t level, const char *msg, va_list ap);

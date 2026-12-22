@@ -61,6 +61,10 @@ static unic_t (IN_ROM *to_unic_funcs[])(const char **ptr) = {
 const char *cconv_scan(const char *pattern, charset_t cset, char delim, const char *match, bool *matched) {
 
 	*matched = false;
+	if (cset < 0 || cset >= NUM_OF_CHARSETS) {
+		// same default as for the converters below
+		cset = CHARSET_ASCII;
+	}
 	unic_t (*to_unic)(const char **ptr) = to_unic_funcs[cset];
 	unic_t c;
 

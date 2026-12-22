@@ -120,7 +120,7 @@ static uint8_t* parse_drive (uint8_t *in, drive_and_name_t *out) {
 	}
 	// Drop CR if appended to filename
 	len = strlen((char *)out->name);
-	if (out->name[len - 1] == 13) {
+	if (len > 0 && out->name[len - 1] == 13) {
 		out->name[--len] = 0;
 	}
 	out->drive = r;

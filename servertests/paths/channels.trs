@@ -1,0 +1,80 @@
+init
+
+message more directories than channels (was: NULL pointer access)
+
+# channel 0: ok
+send :FS_OPEN_DR .len 00 00 00 "*" 00
+expect :FS_REPLY .len 00 00
+
+# channel 1: ok
+send :FS_OPEN_DR .len 01 00 00 "*" 00
+expect :FS_REPLY .len 01 00
+
+# channel 2: ok
+send :FS_OPEN_DR .len 02 00 00 "*" 00
+expect :FS_REPLY .len 02 00
+
+# channel 3: ok
+send :FS_OPEN_DR .len 03 00 00 "*" 00
+expect :FS_REPLY .len 03 00
+
+# channel 4: ok
+send :FS_OPEN_DR .len 04 00 00 "*" 00
+expect :FS_REPLY .len 04 00
+
+# channel 5: ok
+send :FS_OPEN_DR .len 05 00 00 "*" 00
+expect :FS_REPLY .len 05 00
+
+# channel 6: ok
+send :FS_OPEN_DR .len 06 00 00 "*" 00
+expect :FS_REPLY .len 06 00
+
+# channel 7: ok
+send :FS_OPEN_DR .len 07 00 00 "*" 00
+expect :FS_REPLY .len 07 00
+
+# channel 8: ok
+send :FS_OPEN_DR .len 08 00 00 "*" 00
+expect :FS_REPLY .len 08 00
+
+# channel 9: ok
+send :FS_OPEN_DR .len 09 00 00 "*" 00
+expect :FS_REPLY .len 09 00
+
+# one more: no channel
+send :FS_OPEN_DR .len 0a 00 00 "*" 00
+expect :FS_REPLY .len 0a 46
+
+# one more file: no channel
+send :FS_OPEN_RD .len 0a 00 00 "file1" 00
+expect :FS_REPLY .len 0a 46
+
+send :FS_CLOSE .len 00
+expect :FS_REPLY .len 00 00
+send :FS_CLOSE .len 01
+expect :FS_REPLY .len 01 00
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CLOSE .len 03
+expect :FS_REPLY .len 03 00
+send :FS_CLOSE .len 04
+expect :FS_REPLY .len 04 00
+send :FS_CLOSE .len 05
+expect :FS_REPLY .len 05 00
+send :FS_CLOSE .len 06
+expect :FS_REPLY .len 06 00
+send :FS_CLOSE .len 07
+expect :FS_REPLY .len 07 00
+send :FS_CLOSE .len 08
+expect :FS_REPLY .len 08 00
+send :FS_CLOSE .len 09
+expect :FS_REPLY .len 09 00
+
+# server still works
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00

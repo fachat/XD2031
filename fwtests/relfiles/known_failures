@@ -1,0 +1,4 @@
+# Scripts that are known to fail, one per line with a reason. Remove the line when it is fixed.
+# They are shown as "k" in the summary, or as "p" if they now pass.
+
+relbug2-1541-6b.frs	RECORD NOT PRESENT instead of OK

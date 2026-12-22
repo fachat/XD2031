@@ -1,0 +1,137 @@
+init
+
+message paths into a disk image
+
+# write disk/new
+send :FS_OPEN_WR .len 03 00 00 "disk/new" 00
+expect :FS_REPLY .len 03 00
+send :FS_WRITE_EOF .len 03 "NEW"
+expect :FS_REPLY .len 03 00
+send :FS_CLOSE .len 03
+expect :FS_REPLY .len 03 00
+
+# read disk/new
+send :FS_OPEN_RD .len 02 00 00 "disk/new" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "NEW"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read disk.d64/new
+send :FS_OPEN_RD .len 02 00 00 "disk.d64/new" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "NEW"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# list disk/*
+entry :FS_DATA .len 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 00
+entry :FS_DATA .len 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 00 "new" 00
+send :FS_OPEN_DR .len 01 00 00 "disk/*" 00
+expect :FS_REPLY .len 01 00
+send :FS_READ .len 01
+expectentry
+send :FS_READ .len 01
+expectentry
+send :FS_READ .len 01
+expect :FS_DATA_EOF .len 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 02 00
+send :FS_CLOSE .len 01
+expect :FS_REPLY .len 01 00
+
+# not found: file not found
+send :FS_OPEN_RD .len 00 00 00 "disk/nofile" 00
+expect :FS_REPLY .len 00 3e
+
+# copy into image (was: fills the disk): ok
+send :FS_COPY .len 00 00 00 "disk/copy" 00 00 "file1" 00
+expect :FS_REPLY .len 00 00
+
+# read disk/copy
+send :FS_OPEN_RD .len 02 00 00 "disk/copy" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# copy within image: ok
+send :FS_COPY .len 00 00 00 "disk/copy2" 00 00 "disk/copy" 00
+expect :FS_REPLY .len 00 00
+
+# read disk/copy2
+send :FS_OPEN_RD .len 02 00 00 "disk/copy2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# copy out of image: ok
+send :FS_COPY .len 00 00 00 "copy3" 00 00 "disk/copy" 00
+expect :FS_REPLY .len 00 00
+
+# read copy3
+send :FS_OPEN_RD .len 02 00 00 "copy3" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# rename: ok
+send :FS_MOVE .len 00 00 00 "disk/renamed" 00 00 "disk/new" 00
+expect :FS_REPLY .len 00 00
+
+# read disk/renamed
+send :FS_OPEN_RD .len 02 00 00 "disk/renamed" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "NEW"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# scratch: 1
+send :FS_DELETE .len 00 00 00 "disk/renamed" 00
+expect :FS_REPLY .len 00 01 01
+
+# is gone: file not found
+send :FS_OPEN_RD .len 00 00 00 "disk/renamed" 00
+expect :FS_REPLY .len 00 3e
+
+# chdir: ok
+send :FS_CHDIR .len 00 00 00 "disk" 00
+expect :FS_REPLY .len 00 00
+
+# read copy
+send :FS_OPEN_RD .len 02 00 00 "copy" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# assign to other drive: ok
+send :FS_ASSIGN .len 00 00 01 00 fe "fs:tree/disk.d64" 00
+expect :FS_REPLY .len 00 00
+
+# read copy2
+send :FS_OPEN_RD .len 02 00 01 "copy2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# and once more the same: ok
+send :FS_ASSIGN .len 00 00 01 00 fe "fs:tree/disk.d64" 00
+expect :FS_REPLY .len 00 00
+
+# read copy2
+send :FS_OPEN_RD .len 02 00 01 "copy2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00

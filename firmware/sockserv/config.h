@@ -30,6 +30,9 @@
 #define CONFIG_COMMAND_BUFFER_SIZE      120
 #define CONFIG_ERROR_BUFFER_SIZE        46
     
+// REL files and block commands need the direct buffers
+#define	HAS_BUFFERS
+
 // number of direct buffers (for U1/U2/B-* commands)
 // Note: 12 is the number of buffers in the old dual drives, which we use to test
 #define	CONFIG_NUM_DIRECT_BUFFERS	12
@@ -43,4 +46,5 @@
 // number of maximum open channels
 #define       MAX_CHANNELS              4  
     
-#endif	/*  */
+#endif	/* 
+ */

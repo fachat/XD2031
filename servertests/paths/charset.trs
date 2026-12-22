@@ -1,0 +1,22 @@
+init
+
+message unknown character set (was: access outside of table)
+
+send :FS_CHARSET .len 7c "KLINGON" 00
+expect :FS_REPLY .len 7c 3b
+
+# read sub/file2
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# server still works
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00

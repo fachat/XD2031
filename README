@@ -30,11 +30,24 @@ To build the server side code, see the README file in the pcserver directory.
 Testing
 -------
 
-To build the tests, simply run "make tests" in this directory.
-Please note that the (growing) number of tests has some that fail - that
-is partly due to sampling test data from a CBM DOS, that is buggy itself
-(like the blkaf1/blkaf2 tests do not allocate blocks on disk on the 4040
-emulation...)
+To build and run all tests, simply run "make tests" in this directory. It returns 
+an error if any test fails. There are three groups:
+
+	unittests	test single modules. Needs gcc with address sanitizer
+	servertests	send wireformat packets to the PC server (*.trs)
+	fwtests		send IEEE488 bus commands to the firmware compiled for
+			the PC, which then talks to the PC server (*.frs)
+
+Some of the fwtests are known to fail. This is partly due to sampling test data 
+from a CBM DOS, that is buggy itself (like the blkaf1/blkaf2 tests do not allocate 
+blocks on disk on the 4040 emulation...). Expected differences are stored in 
+"*.expected" and "*_expected" files. Other scripts that are known to fail are listed 
+with a reason in the "known_failures" file in their directory. They do not count as 
+an error.
+
+To find memory errors, build the server with "make -C pcserver veryclean" and 
+"make -C pcserver SAN=1" before running the tests. Use COV=1 instead to measure the 
+test coverage.
 
 
 Using
@@ -158,8 +171,6 @@ Planned features for Release 1.0
 	-> done
 - SD card provider on the atmega side
 	-> started
-- D64 support on the server side, to be able to use D64/D80/D82 etc files
-	-> done
 - IEC support so C64 et al can use the device 
 	-> done for C64, done for C128,
 	   and VIC20 still to test
@@ -169,9 +180,6 @@ Planned features for Release 1.0
 	-> done
 - store configuration parameters in EEPROM
 	-> beta
-- set configuration parameters from the PC
-	-> done
-- and various other small improvements
 
 
 Further plans
@@ -218,4 +226,7 @@ cURL:	 The cURL library is used to implement internet communication, esp.
 	 the HTTP and FTP protocols. You can find it at
 	 http://curl.haxx.se/
 
+XD2031:	 The architecture explained - an article on the target architecture
+	 for the firmware and PC server: 
+	 https://extrapages.de/archives/20140802-The-XD2031-architecture-explained.html
 

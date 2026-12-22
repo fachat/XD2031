@@ -27,6 +27,8 @@
 #ifndef CHANNEL_H
 #define CHANNEL_H
 
+#include <stdbool.h>
+
 #include "handler.h"
 
 //------------------------------------------------------------------------------------
@@ -44,7 +46,8 @@ typedef struct {
 
 void channel_init();
 void channel_free(int channo);
-void channel_set(int channo, file_t * fp);
+// returns false if there is no free channel; fp is then still owned by the caller
+bool channel_set(int channo, file_t * fp);
 chan_t *channel_get(int chan);
 
 static inline file_t *channel_to_file(int chan) {

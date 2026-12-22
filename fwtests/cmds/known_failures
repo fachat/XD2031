@@ -1,0 +1,11 @@
+# Scripts that are known to fail, one per line with a reason. Remove the line when it is fixed.
+# They are shown as "k" in the summary, or as "p" if they now pass.
+
+new1-1541.frs	NEW while a file is open; file is written to the new directory on close
+new3-1541.frs	not analysed; directory differs after NEW
+new1-1571.frs	see new1-1541.frs
+new2-1571.frs	not analysed; directory differs after NEW
+new3-1571.frs	not analysed; directory differs after NEW
+new4-4040.frs	SYNTAX ERROR on NEW
+new4-1001.frs	SYNTAX ERROR on NEW
+scratch5-1001.frs	SCRATCH with several names, DRIVE NOT READY

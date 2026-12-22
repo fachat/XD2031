@@ -1,0 +1,42 @@
+init
+
+message assigned directory has been removed (was: NULL pointer access)
+
+# assign: ok
+send :FS_ASSIGN .len 00 00 01 00 00 "sub/gone" 00
+expect :FS_REPLY .len 00 00
+
+# assign itself is ok: ok
+send :FS_OPEN_DR .len 01 00 01 "*" 00
+expect :FS_REPLY .len 01 00
+
+send :FS_CLOSE .len 01
+expect :FS_REPLY .len 01 00
+
+# remove it via other drive: 1
+send :FS_RMDIR .len 00 00 00 "sub/gone" 00
+expect :FS_REPLY .len 00 01 01
+
+# open: drive not ready
+send :FS_OPEN_RD .len 00 00 01 "x" 00
+expect :FS_REPLY .len 00 4a
+
+# list: drive not ready
+send :FS_OPEN_DR .len 00 00 01 "*" 00
+expect :FS_REPLY .len 00 4a
+
+# chdir: drive not ready
+send :FS_CHDIR .len 00 00 01 ".." 00
+expect :FS_REPLY .len 00 4a
+
+# scratch: drive not ready
+send :FS_DELETE .len 00 00 01 "x" 00
+expect :FS_REPLY .len 00 4a
+
+# server still works
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00

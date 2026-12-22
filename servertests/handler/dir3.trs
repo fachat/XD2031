@@ -10,17 +10,19 @@ expect :FS_REPLY .len 00 00
 # start reading; ignore date/time
 send :FS_READ .len 00 
 expect 0B 20 00 00 00 00 00 .ign  .ign .ign .ign .ign .ign .ign 01 'R' 2a 20 20 20 20 20 20 20  20 20 20 20 20 20 20 00 
-#expect :FS_REPLY .len 02 02 7f 00
 
-send :FS_READ .len 00 
-expect 0B 14 00 84 5D 00 00 04  46 00 01 01 00 00 00 52 65 6C 31 00
+# directory entries; ignore date/time. The order depends on the host file system
+entry :FS_DATA .len 00 84 5D 00 00 0C .ign .ign .ign .ign .ign .ign 00 'Rel1' 00
+entry :FS_DATA .len 00 84 5D 00 00 0C .ign .ign .ign .ign .ign .ign 00 'Rel2' 00
 
-send :FS_READ .len 00 
-expect 0B 14 00 84 5D 00 00 04  46 00 01 01 00 00 00 52 65 6C 32 00 
+send :FS_READ .len 00
+expectentry
+send :FS_READ .len 00
+expectentry
 
-
-send :FS_READ .len 00 
-expect 0C 10 00 .ign .ign .ign .ign 00  46 00 01 01 00 00 02 00
+# blocks free
+send :FS_READ .len 00
+expect :FS_DATA_EOF .len 00 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 02 00
 
 # close file
 send :FS_CLOSE .len 00

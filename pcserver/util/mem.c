@@ -45,7 +45,8 @@
 // establish place for a MAGIC value before each payload
 #define	MEM_MAGIC	0xafafafaf
 #define	MEM_ERR		0x0badc0de
-#define	MEM_OFFSET	(sizeof(int))
+// keep the alignment guaranteed by malloc
+#define	MEM_OFFSET	16
 #else
 #define	MEM_OFFSET	0
 #endif
@@ -182,7 +183,7 @@ void mem_exit (void) {
 		if (mem_records[i].ptr != NULL) {
 			fprintf(stderr, "Did not free memory at %p, allocated in %s:%d, name=%s, value='%s'\n", 
 					mem_records[i].ptr, mem_records[i].file, mem_records[i].line, mem_records[i].name,
-					mem_records[i].to_string ? mem_records[i].to_string(mem_records[i].ptr):"<null>");
+					mem_records[i].to_string ? mem_records[i].to_string(((char*)mem_records[i].ptr) + MEM_OFFSET):"<null>");
 
 		}
 	}
@@ -287,7 +288,7 @@ void *mem_alloc_c_(size_t n, const char *name, char *file, int line, const char*
 void *mem_alloc_n_(const size_t n, const type_t *type, char *file, int line) {
 	// for now just malloc()
 
-	void *ptr = calloc(n + ((MEM_OFFSET == 0) ? 0 : 1), type->sizeoftype);
+	void *ptr = calloc(1, n * type->sizeoftype + MEM_OFFSET);
 
 	check_alloc2(ptr, type->name, file, line);
 
@@ -305,7 +306,7 @@ void *mem_realloc_n_(const size_t n, const type_t *type, void *ptr, char *file, 
 
 #ifdef DEBUG_MEM
 	check_free(((char*)ptr) - MEM_OFFSET);
-	ptr = realloc(((char*)ptr) - MEM_OFFSET, (n + 1) * type->sizeoftype);
+	ptr = realloc(((char*)ptr) - MEM_OFFSET, n * type->sizeoftype + MEM_OFFSET);
 	check_alloc(ptr, file, line);
 	ptr = ((char*)ptr) + MEM_OFFSET;
 #else

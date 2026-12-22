@@ -1,4 +1,5 @@
 
-tests:
-	./tests-4040.sh -qq
+SCRIPTS=\
+	tests-4040.sh
 
+include ../tests.mk

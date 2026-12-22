@@ -1,0 +1,34 @@
+init
+
+message use a disk image as if it were a plain file (was: NULL function call)
+
+# read: file type mismatch
+send :FS_OPEN_RD .len 02 00 00 "disk.d64" 00
+expect :FS_REPLY .len 02 40
+
+# append: file type mismatch
+send :FS_OPEN_AP .len 02 00 00 "disk.d64" 00
+expect :FS_REPLY .len 02 40
+
+# overwrite: file type mismatch
+send :FS_OPEN_OW .len 02 00 00 "disk.d64" 00
+expect :FS_REPLY .len 02 40
+
+# open image directory: ok
+send :FS_OPEN_DR .len 02 00 00 "disk/*" 00
+expect :FS_REPLY .len 02 00
+
+# position on a directory: file type mismatch
+send :FS_POSITION .len 02 01 00
+expect :FS_REPLY .len 02 40
+
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# server still works
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00

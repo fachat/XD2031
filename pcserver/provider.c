@@ -93,6 +93,57 @@ static const char* name_from_provider(const void *entry) {
 
 //------------------------------------------------------------------------------------
 /**
+ * resolve the path in to_addr starting from the root of the given endpoint, and
+ * convert the directory found there into a new endpoint (or a re-used one)
+ */
+static int provider_path_to_endpoint(endpoint_t *start, drive_and_name_t *to_addr, charset_t cset, 
+				endpoint_t **newep) {
+
+	file_t *parentdir = NULL;
+	file_t *dir = NULL;
+
+	int err = resolve_root(start, &parentdir);
+	if (err == CBM_ERROR_OK) {
+		err = resolve_dir((const char**)&to_addr->name, cset, &parentdir);
+	}
+	if (err == CBM_ERROR_OK) {
+		openpars_t pars;
+		openpars_init_options(&pars);
+		// got the enclosing directory, now get the dir itself
+		err = resolve_open(parentdir, to_addr, cset, &pars, FS_OPEN_DR, &dir);
+	}
+	if (err == CBM_ERROR_OK) {
+		provider_t *prov = dir->endpoint->ptype;
+
+		err = (prov->to_endpoint != NULL) ? prov->to_endpoint(dir, newep) : CBM_ERROR_DIR_NOT_SUPPORTED;
+
+		if (err != CBM_ERROR_OK) {
+			dir->handler->fclose(dir, NULL, NULL);
+		}
+	}
+	if (parentdir != NULL) {
+		parentdir->handler->fclose(parentdir, NULL, NULL);
+	}
+	return err;
+}
+
+/**
+ * replace whatever is assigned to the drive with the new endpoint
+ */
+static void provider_reassign(int drive, endpoint_t *newep) {
+
+	// newep may be the very same endpoint that is already assigned to the drive,
+	// so make sure it survives the unassign
+	newep->is_assigned++;
+
+	drive_unassign(drive);
+
+	drive_assign(drive, newep);
+
+	newep->is_assigned--;
+}
+
+/**
  * drive is the endpoint number to assign the new provider to.
  * name denotes the actual provider for the given drive/endpoint
  * 
@@ -122,29 +173,8 @@ int provider_assign(int drive, drive_and_name_t *to_addr, charset_t cset, int fr
 	if (err == CBM_ERROR_OK) {
 
 	    if (strlen((char*)to_addr->name) > 0) {
-		file_t *parentdir = endpoint_root(target); // target->ptype->root(target);
 
-		err = resolve_dir((const char**)&to_addr->name, cset, &parentdir);
-		if (err == CBM_ERROR_OK) {
-
-			file_t *dir = NULL;
-
-			openpars_t pars;
-			openpars_init_options(&pars);
-			// got the enclosing directory, now get the dir itself
-			err = resolve_open(parentdir, to_addr, cset, &pars, FS_OPEN_DR, &dir);
-
-			if (err == CBM_ERROR_OK) {
-
-				err = dir->endpoint->ptype->to_endpoint(dir, &newep);
-
-				if (err != CBM_ERROR_OK) {
-					dir->handler->fclose(dir, NULL, NULL);
-				}
-			} else {
-				parentdir->handler->fclose(parentdir, NULL, NULL);
-			}
-		} 
+		err = provider_path_to_endpoint(target, to_addr, cset, &newep);
 		
 		provider_cleanup(target);
 	    } else {
@@ -155,12 +185,7 @@ int provider_assign(int drive, drive_and_name_t *to_addr, charset_t cset, int fr
 	}
 
 	if (newep != NULL) {
-		// check if the drive is already in use and free it if necessary
-		// NOTE: a Map construct would be nice here...
-
-		drive_unassign(drive);
-
-		drive_assign(drive, newep);
+		provider_reassign(drive, newep);
 
 		return CBM_ERROR_OK;
 	}
@@ -217,75 +242,26 @@ void provider_init() {
 
 
 int provider_chdir(int drive, drive_and_name_t *to_addr, charset_t cset) {
-	int err = CBM_ERROR_FAULT;
 
 	log_info("Chdir provider '%s' with '%s' to drive %d\n", to_addr->drivename, to_addr->name, drive);
 
-	endpoint_t *target = NULL;
-	endpoint_t *newep = NULL;
-
 	if (to_addr->name == NULL || strlen((char*)to_addr->name) == 0) {
-		drive_unassign(drive);
+		// keep the drive as it is
 		return CBM_ERROR_SYNTAX_INVAL;
 	}
 
-	if (to_addr->drive == NAMEINFO_UNUSED_DRIVE) {
-		// this is actually ok
-		//to_addr->drivename = (uint8_t*) "fs";
-		//to_addr->drive = NAMEINFO_UNDEF_DRIVE;
-	}
-
-	//err = resolve_endpoint(to_addr, cset, from_cmdline, &target);
 	drive_t *drv = drive_find(drive);
-
-	if (drv != NULL) {
-
-	    target = drv->ep;
-
-	    if (strlen((char*)to_addr->name) > 0) {
-		file_t *parentdir = endpoint_root(target); // target->ptype->root(target);
-
-		err = resolve_dir((const char**)&to_addr->name, cset, &parentdir);
-		if (err == CBM_ERROR_OK) {
-
-			file_t *dir = NULL;
-
-			openpars_t pars;
-			openpars_init_options(&pars);
-			// got the enclosing directory, now get the dir itself
-			err = resolve_open(parentdir, to_addr, cset, &pars, FS_OPEN_DR, &dir);
-
-			if (err == CBM_ERROR_OK) {
-
-				err = dir->endpoint->ptype->to_endpoint(dir, &newep);
-
-				if (err != CBM_ERROR_OK) {
-					dir->handler->fclose(dir, NULL, NULL);
-				}
-			} else {
-				parentdir->handler->fclose(parentdir, NULL, NULL);
-			}
-		} 
-		
-		provider_cleanup(target);
-	    } else {
-		// make permanent
-		target->is_temporary = 0;
-		newep = target;
-	    }
+	if (drv == NULL) {
+		return CBM_ERROR_DRIVE_NOT_READY;
 	}
 
-	if (newep != NULL) {
-		// check if the drive is already in use and free it if necessary
-		// NOTE: a Map construct would be nice here...
+	endpoint_t *newep = NULL;
 
-		drive_unassign(drive);
+	int err = provider_path_to_endpoint(drv->ep, to_addr, cset, &newep);
 
-		drive_assign(drive, newep);
-
-		return CBM_ERROR_OK;
+	if (err == CBM_ERROR_OK) {
+		provider_reassign(drive, newep);
 	}
-
 	return err;
 }
 

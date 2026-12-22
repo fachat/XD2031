@@ -37,6 +37,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <string.h>
 
 
@@ -55,6 +56,14 @@
 #define	MAX_BUFFER_SIZE	64
 
 #define	TELNET_PORT	"23"
+
+// how long to wait for the other side to accept data
+#define	TCP_WRITE_TIMEOUT_MS	2000
+
+#ifndef MSG_NOSIGNAL
+// not available e.g. on OS X
+#define	MSG_NOSIGNAL	0
+#endif
 
 //#define	min(a,b)	(((a)<(b))?(a):(b))
 
@@ -140,6 +149,9 @@ static int close_fd(File *file) {
 		close(file->sockfd);
 		file->sockfd = -1;
 	}
+	reg_remove(&file->file.endpoint->files, file);
+
+	mem_free(file->file.filename);
 	mem_free(file);
 	return er;
 }
@@ -177,6 +189,8 @@ static void tnp_end(void) {
 static void tnp_init(void) {
 
 	reg_init(&endpoints, "tcp_endpoints", 5);
+
+	handler_set_defaults(&tcp_file_handler);
 }
 
 
@@ -232,14 +246,14 @@ static endpoint_t *tnp_temp(char **name, charset_t cset, int priv) {
 
 	(void) priv;
 
-	char *end = strchr(*name, '/');
-	
-	if (end != NULL) {
-		// no ':' separator between host and port found
-		log_error("Do not use ':' name!\n");
+	if (strchr(*name, '/') != NULL) {
+		log_error("Do not use '/' in host or port name!\n");
 		return NULL;
 	}
-	int n = strlen(*name); //end - *name;
+
+	// with "host:port" the port is the file name, otherwise it is only the host (as in an assign)
+	char *end = strrchr(*name, ':');
+	int n = (end != NULL) ? (end - *name) : (int) strlen(*name);
 
 	tn_endpoint_t *tnep = create_ep();
 
@@ -248,7 +262,7 @@ static endpoint_t *tnp_temp(char **name, charset_t cset, int priv) {
 	tnep->hostname = conv_name_alloc(hostname, cset, CHARSET_ASCII);
 	mem_free(hostname);
 
-	*name = *name+n;	// char after the ':'
+	*name = *name + n + ((end != NULL) ? 1 : 0);	// char after the ':'
 	
 	log_info("Telnet provider set to hostname '%s'\n", tnep->hostname);
 
@@ -308,6 +322,7 @@ static int open_file(File *file, openpars_t *pars, const char *mode) {
 
 	log_info("open file on host %s with service/port %s\n", tnep->hostname, filename);
 
+	memset(&hints, 0, sizeof(hints));
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_protocol = 0;
 	hints.ai_family = AF_UNSPEC;
@@ -352,13 +367,15 @@ static int open_file(File *file, openpars_t *pars, const char *mode) {
 
         freeaddrinfo(addr);           /* No longer needed */
 
-	ern = fcntl(sockfd, F_SETFL, O_NONBLOCK);
+	if (ap != NULL) {
+		ern = fcntl(sockfd, F_SETFL, O_NONBLOCK);
 
-	if (ern != 0) {
-		log_errno("Could not set to non-blocking!");
-		close(sockfd);
-		er = CBM_ERROR_FAULT;
-		ap = NULL;
+		if (ern != 0) {
+			log_errno("Could not set to non-blocking!");
+			close(sockfd);
+			er = CBM_ERROR_FAULT;
+			ap = NULL;
+		}
 	}
 
         if (ap == NULL) {               /* No address succeeded */
@@ -449,21 +466,30 @@ static int write_file(file_t *fp, const char *buf, int len, int is_eof) {
 	if (file != NULL) {
 
 		int sockfd = file->sockfd;
+		int written = 0;
 
-		while (len > 0) {
-			ssize_t nw = write(sockfd, buf, len);
+		while (written < len) {
+			// do not get killed by a signal when the other side is gone
+			ssize_t nw = send(sockfd, buf + written, len - written, MSG_NOSIGNAL);
 
 			if (nw < 0) {
+				if (errno == EAGAIN || errno == EWOULDBLOCK) {
+					// socket buffer is full, wait for the other side
+					struct pollfd pfd = { sockfd, POLLOUT, 0 };
+					if (poll(&pfd, 1, TCP_WRITE_TIMEOUT_MS) > 0) {
+						continue;
+					}
+				}
 				log_errno("Error writing to socket\n");
-				break;
+				return -CBM_ERROR_WRITE_ERROR;
 			}
-			len -= nw;
+			written += nw;
 		}
 
 		if (is_eof) {
 			//close_fd(file);
 		}
-		return 0;
+		return written;
 	}
 	return -CBM_ERROR_FAULT;
 }
@@ -485,10 +511,17 @@ static int tn_direntry2(file_t *fp, direntry_t **outentry, int isdirscan, int *r
 
 	if (isdirscan) {
 		// escape, we don't show a dir
-		return CBM_ERROR_OK;
+		return CBM_ERROR_DIR_NOT_SUPPORTED;
 	}
 
-	char *name = conv_name_alloc((preview == NULL) ? TELNET_PORT : preview, CHARSET_ASCII, cset);
+	if (fp->dirstate == DIRSTATE_END) {
+		// there is only the single entry that has been looked for
+		return CBM_ERROR_FILE_NOT_FOUND;
+	}
+	fp->dirstate = DIRSTATE_END;
+
+	// there is no directory; any name is a valid port name
+	char *name = conv_name_alloc((preview == NULL) ? TELNET_PORT : preview, cset, CHARSET_ASCII);
 
 	tcp_dirent_t *de = mem_alloc(&tcp_dirent_type);
 	de->de.handler = &tcp_file_handler;
@@ -498,6 +531,7 @@ static int tn_direntry2(file_t *fp, direntry_t **outentry, int isdirscan, int *r
 	de->de.mode = FS_DIR_MOD_FIL;
 	de->de.type = 0;
 	de->de.attr = 0;
+	de->de.cset = CHARSET_ASCII;
 	de->de.name = (uint8_t*)name;
 
 	*outentry = (direntry_t*) de;
@@ -534,7 +568,9 @@ static int tn_open2 (direntry_t * de, openpars_t * pars, int opentype, file_t **
 
 	int err = CBM_ERROR_OK;
 
-	File *fp = mem_alloc(&file_type);
+	*outfp = NULL;
+
+	File *fp = reserve_file((tn_endpoint_t*) de->parent->endpoint);
 	fp->file.filename = mem_alloc_str2((char*)de->name, "tn_filename");
 
 	switch (opentype) {
@@ -552,18 +588,29 @@ static int tn_open2 (direntry_t * de, openpars_t * pars, int opentype, file_t **
        			err = open_file(fp, pars, "rwb");
 			break;
 		default:
-			return CBM_ERROR_FAULT;
+			err = CBM_ERROR_DIR_NOT_SUPPORTED;
+			break;
 	}
 
 	if (err == CBM_ERROR_OK) {
 		*outfp = (file_t*)fp;
 	} else {
 		close_fd(fp);
-		*outfp = NULL;
 	}
 	return err;
 }
 
+
+static int tn_fclose(file_t *fp, char *outbuf, int *outlen) {
+	(void) outbuf;
+
+	close_fd((File*) fp);
+
+	if (outlen != NULL) {
+		*outlen = 0;
+	}
+	return CBM_ERROR_OK;
+}
 
 static file_t *tnp_root(endpoint_t *ep) {
 	tn_endpoint_t *tep = (tn_endpoint_t*) ep;
@@ -661,7 +708,7 @@ static handler_t tcp_file_handler = {
         "tcp_file_handler",
         tn_resolve2,            // resolve2
 	NULL,			// wrap
-	NULL,			// fclose
+	tn_fclose,		// fclose
 	tn_declose,		// declose
         tn_open2,              	// open2
         handler_parent,         // default parent() implementation

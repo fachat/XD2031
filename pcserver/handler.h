@@ -31,6 +31,16 @@
  */
 void handler_register(handler_t * handler);
 
+/**
+ * Fill all functions that a handler does not implement with defaults that just
+ * return an error, so they can be called without checking for NULL.
+ * To be called once for each handler_t when its provider is initialized.
+ *
+ * Optional functions, where the caller checks if they exist, are left as they are:
+ * resolve2, wrap, scratch2, mkdir, rmdir2, move2, and dump.
+ */
+void handler_set_defaults(handler_t * handler);
+
 /*
  * initialize the provider registry
  */

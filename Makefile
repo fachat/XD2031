@@ -49,9 +49,7 @@ sockserv:
 	DEVICE=sockserv make -C firmware
 
 tests: pcserver testrunner sockserv
-	make -C servertests tests
-	make -C fwtests tests
-	make -C unittests tests
+	@rc=0; for d in unittests servertests fwtests; do $(MAKE) -C $$d tests || rc=1; done; exit $$rc
 
 	
 sample/webcat: doc/webcat.lst

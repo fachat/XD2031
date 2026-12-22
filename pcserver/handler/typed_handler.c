@@ -168,7 +168,7 @@ static int typed_wrap(direntry_t *dirent, direntry_t **outde) {
 	name = NULL;
 			
 	// ok, we found a real typed file
-	log_info("Found %c typed file '%s' addressed as '%s'\n", typechar, name, dirent->name);
+	log_info("Found %c typed file '%s'\n", typechar, dirent->name);
 
 	// check with the open options
 

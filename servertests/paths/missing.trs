@@ -1,0 +1,63 @@
+init
+
+message a path where the first part exists, but a later part does not (was: use after free)
+
+# open: file not found
+send :FS_OPEN_RD .len 00 00 00 "sub/nodir/x" 00
+expect :FS_REPLY .len 00 3e
+
+# create: file not found
+send :FS_OPEN_WR .len 00 00 00 "sub/nodir/x" 00
+expect :FS_REPLY .len 00 3e
+
+# list: file not found
+send :FS_OPEN_DR .len 00 00 00 "sub/nodir/*" 00
+expect :FS_REPLY .len 00 3e
+
+# delete, no file scratched: 1
+send :FS_DELETE .len 00 00 00 "sub/nodir/x" 00
+expect :FS_REPLY .len 00 01 00
+
+# mkdir: file not found
+send :FS_MKDIR .len 00 00 00 "sub/nodir/x" 00
+expect :FS_REPLY .len 00 3e
+
+# rmdir, none removed: 1
+send :FS_RMDIR .len 00 00 00 "sub/nodir/x" 00
+expect :FS_REPLY .len 00 01 00
+
+# copy to: file not found
+send :FS_COPY .len 00 00 00 "sub/nodir/x" 00 00 "file1" 00
+expect :FS_REPLY .len 00 3e
+
+# copy from: file not found
+send :FS_COPY .len 00 00 00 "new1" 00 00 "sub/nodir/x" 00
+expect :FS_REPLY .len 00 3e
+
+# move to: file not found
+send :FS_MOVE .len 00 00 00 "sub/nodir/x" 00 00 "file1" 00
+expect :FS_REPLY .len 00 3e
+
+# move from: file not found
+send :FS_MOVE .len 00 00 00 "new2" 00 00 "sub/nodir/x" 00
+expect :FS_REPLY .len 00 3e
+
+# chdir: file not found
+send :FS_CHDIR .len 00 00 00 "sub/nodir/x" 00
+expect :FS_REPLY .len 00 3e
+
+# first part missing: file not found
+send :FS_OPEN_RD .len 00 00 00 "nodir/x" 00
+expect :FS_REPLY .len 00 3e
+
+# file as directory: file type mismatch
+send :FS_OPEN_RD .len 00 00 00 "file1/x" 00
+expect :FS_REPLY .len 00 40
+
+# server still works
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00

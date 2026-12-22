@@ -140,6 +140,8 @@ handler_t di_img_file_handler;
 // prototypes
 static void di_write_slot(di_endpoint_t * diep, slot_t * slot);
 static void di_dump_file(file_t * fp, int recurse, int indent);
+static void di_FREBUF(struct buf_t ** bufp);
+static int di_fclose(file_t * fp, char *outbuf, int *outlen);
 
 // ------------------------------------------------------------------
 // management of endpoints
@@ -299,6 +301,15 @@ static void di_freeep(endpoint_t * ep)
 		cep->Ip->handler->fclose(cep->Ip, NULL, NULL);
 		cep->Ip = NULL;
 	}
+
+	di_FREBUF(&cep->bam1);
+	di_FREBUF(&cep->bam2);
+	di_FREBUF(&cep->dir);
+	for (int i = 0; i < 5; i++) {
+		di_FREBUF(&cep->buf[i]);
+	}
+
+	reg_free(&cep->base.files, NULL);
 
 	mem_free(ep);
 }
@@ -1195,8 +1206,12 @@ di_direct(endpoint_t * ep, const char *buf, char *retbuf, int *retlen)
 		file->file.endpoint = ep;
 		file->access_mode = FS_BLOCK;
 		fp = (file_t *) file;
+		reg_append(&diep->base.files, file);
 
-		channel_set(chan, fp);
+		if (!channel_set(chan, fp)) {
+			di_fclose(fp, NULL, NULL);
+			return CBM_ERROR_NO_CHANNEL;
+		}
 		break;
 	case FS_BLOCK_BW:
 	case FS_BLOCK_U2:
@@ -1211,8 +1226,12 @@ di_direct(endpoint_t * ep, const char *buf, char *retbuf, int *retlen)
 		file->file.endpoint = ep;
 		file->access_mode = FS_BLOCK;
 		fp = (file_t *) file;
+		reg_append(&diep->base.files, file);
 
-		channel_set(chan, fp);
+		if (!channel_set(chan, fp)) {
+			di_fclose(fp, NULL, NULL);
+			return CBM_ERROR_NO_CHANNEL;
+		}
 		break;
 	case FS_BLOCK_BA:
 		rv = di_block_alloc(diep, &track, &sector);
@@ -2920,7 +2939,7 @@ static int di_writefile(file_t * fp, const char *buf, int len, int is_eof)
 		di_write_block(diep, buf, len);
 		if (is_eof)
 			di_save_buffer(diep);
-		return CBM_ERROR_OK;
+		return len;
 	}
 
 	log_debug
@@ -2979,7 +2998,8 @@ static int di_writefile(file_t * fp, const char *buf, int len, int is_eof)
 	// flush last data just in case
 	//di_FLUSH(data);
 
-	return CBM_ERROR_OK;
+	// number of bytes written
+	return len;
 end:
 	return -err;
 }
@@ -3390,6 +3410,15 @@ static size_t di_realsize2(direntry_t * dirent)
 
 //static int di_open(file_t * fp, openpars_t * pars, int type);
 
+// close a file that could not be opened, without writing anything to the image
+static int di_discard_file(File *file, int err) {
+
+	file->access_mode = 0;
+	di_fclose((file_t*) file, NULL, NULL);
+
+	return err;
+}
+
 static int
 di_create(file_t * dirp, file_t ** newfile, const char *pattern, charset_t cset,
 	  openpars_t * pars, int di_cmd)
@@ -3426,13 +3455,9 @@ di_create(file_t * dirp, file_t ** newfile, const char *pattern, charset_t cset,
 	file->file.seekable = 1;
 	file->file.filename = mem_alloc_str2(pattern, "di_create_filename");
 
-	const char *dosname = conv_name_alloc(pattern, cset, CHARSET_PETSCII);
-
 	if (pars->recordlen > 254) {
-		return CBM_ERROR_OVERFLOW_IN_RECORD;
+		return di_discard_file(file, CBM_ERROR_OVERFLOW_IN_RECORD);
 	}
-
-	//file->access_mode = 0;
 
 	// need to clear out some important values just in case
 	file->Slot.ss_track = 0;
@@ -3449,7 +3474,7 @@ di_create(file_t * dirp, file_t ** newfile, const char *pattern, charset_t cset,
 		// check record length
 		// does not exist yet
 		if (pars->recordlen == 0) {
-			return CBM_ERROR_RECORD_NOT_PRESENT;
+			return di_discard_file(file, CBM_ERROR_RECORD_NOT_PRESENT);
 		}
 		file->file.recordlen = pars->recordlen;
 		// store number of actual records in file; will store 0 on new file
@@ -3463,12 +3488,14 @@ di_create(file_t * dirp, file_t ** newfile, const char *pattern, charset_t cset,
 		pars->filetype = FS_DIR_TYPE_PRG;
 	}
 
+	const char *dosname = conv_name_alloc(pattern, cset, CHARSET_PETSCII);
+
 	int rv = di_create_entry(diep, file, dosname, pars);
 
 	mem_free(dosname);
 
 	if (rv != CBM_ERROR_OK && rv != CBM_ERROR_OPEN_REL) {
-			return rv;
+		return di_discard_file(file, rv);
 	}
 
 	if (di_cmd == FS_OPEN_AP) {
@@ -3481,20 +3508,7 @@ di_create(file_t * dirp, file_t ** newfile, const char *pattern, charset_t cset,
 	// flag for successful open
 	file->access_mode = di_cmd;
 
-	//rv = (pars->filetype ==
-	//	FS_DIR_TYPE_REL) ? CBM_ERROR_OPEN_REL : CBM_ERROR_OK;
-
-	if (rv != CBM_ERROR_OK && rv != CBM_ERROR_OPEN_REL) {
-
-		di_dump_file((file_t *) file, 1, 0);
-
-		reg_remove(&diep->base.files, file);
-		mem_free(file->file.filename);
-		mem_free(file);
-	} else {
-
-		*newfile = (file_t *) file;
-	}
+	*newfile = (file_t *) file;
 
 	return rv;
 }
@@ -3525,6 +3539,9 @@ static int di_open2(direntry_t * dirent, openpars_t * pars, int type, file_t **o
 	}
 	if (rv == CBM_ERROR_OK || rv == CBM_ERROR_OPEN_REL) {
 		*outfp = (file_t*) file;
+	} else {
+		*outfp = NULL;
+		di_discard_file(file, rv);
 	}
 	return rv;
 }
@@ -3560,24 +3577,27 @@ static int di_readfile(file_t * fp, char *retbuf, int len, int *eof, charset_t o
 // di_free
 // *******
 
-static void di_free_file(registry_t *reg, void *en) {
-	(void) reg;
-	if (((file_t*)en)->handler->fclose) {
-	        ((file_t*)en)->handler->fclose((file_t*)en, NULL, NULL);
-	}
-}
-
-static void di_free_ep(registry_t *reg, void *en) {
-	(void) reg;
-	di_endpoint_t *diep = (di_endpoint_t*)en;
-        reg_free(&(diep->base.files), di_free_file);
-
-	mem_free(diep);
-}
-
 static void di_free(void)
 {
-	reg_free(&di_endpoint_registry, di_free_ep);
+	di_endpoint_t *diep = NULL;
+
+	// Closing the last file frees the endpoint. That closes its image file, which in turn may
+	// be in another image, and thus may free that endpoint as well. So always
+	// take a new look at what is left in the registry.
+	while ((diep = reg_get(&di_endpoint_registry, 0)) != NULL) {
+
+		// make sure it is only free'd below
+		diep->base.is_assigned = 1;
+
+		file_t *file = NULL;
+		while ((file = reg_get(&diep->base.files, 0)) != NULL) {
+			file->handler->fclose(file, NULL, NULL);
+		}
+
+		diep->base.is_assigned = 0;
+		di_freeep((endpoint_t*) diep);
+	}
+	reg_free(&di_endpoint_registry, NULL);
 }
 
 // *******
@@ -3591,6 +3611,7 @@ static void di_init(void)
 	provider_register(&di_provider);
 
 	handler_register(&di_img_file_handler);
+	handler_set_defaults(&di_file_handler);
 
 	reg_init(&di_endpoint_registry, "di_endpoint_registry", 5);
 }
@@ -3780,6 +3801,9 @@ static cbm_errno_t di_close_fd(di_endpoint_t * diep, File * f, uint8_t *tr, uint
 	if (f->access_mode == 0) {
 		// no access mode - not opened, so just return
 		// happens after handler gets an error from di_open
+		di_FREBUF(&f->data);
+		di_FREBUF(&f->side);
+		di_FREBUF(&f->super);
 		return CBM_ERROR_OK;
 	}
 	// make sure cht/chs are valid
@@ -3850,11 +3874,6 @@ static cbm_errno_t di_close_fd(di_endpoint_t * diep, File * f, uint8_t *tr, uint
 	di_FREBUF(&f->side);
 	di_FREBUF(&f->super);
 
-	if (f->dospattern != NULL) {
-		// discard const
-		mem_free((char *)f->dospattern);
-	}
-
 	//di_init_fp(f);
 	return err;
 }
@@ -3882,7 +3901,7 @@ static int di_fclose(file_t * fp, char *outbuf, int *outlen)
 
 	reg_remove(&diep->base.files, file);
 
-	if (reg_size(&diep->base.files) == 0) {
+	if (reg_size(&diep->base.files) == 0 && diep->base.is_assigned == 0) {
 		di_freeep(fp->endpoint);
 	}
 
@@ -3928,7 +3947,7 @@ static int di_to_endpoint(file_t * file, endpoint_t ** outep)
 	// prevent it from being closed here
 	ep->is_assigned++;
 
-	di_fclose(file, NULL, NULL);
+	file->handler->fclose(file, NULL, NULL);
 
 	// reset counter
 	ep->is_assigned--;
@@ -3949,6 +3968,9 @@ static file_t *di_root(endpoint_t * ep)
 	di_endpoint_t *diep = (di_endpoint_t *) ep;
 
 	File *file = di_reserve_file(diep);
+
+	// keep the endpoint as long as the directory is open
+	reg_append(&diep->base.files, file);
 
 	file->file.handler = &di_img_file_handler;
 	file->file.endpoint = ep;
@@ -4072,18 +4094,24 @@ static int di_declose(direntry_t *dirent) {
 
 static int di_img_fclose(file_t *file, char *rvbuf, int *rvlen)
 {
-	(void) file;
 	(void) rvbuf;
-	(void) rvlen;
 
-	int rv = CBM_ERROR_OK;
+	if (rvlen != NULL) {
+		*rvlen = 0;
+	}
 
-	//File *fp = (File*) file;
+	endpoint_t *ep = file->endpoint;
+
+	reg_remove(&ep->files, file);
 
 	mem_free(file->filename);
 	mem_free(file);
+
+	if (reg_size(&ep->files) == 0 && ep->is_assigned == 0) {
+		di_freeep(ep);
+	}
 	
-	return rv;
+	return CBM_ERROR_OK;
 }
 
 //***********
@@ -4094,7 +4122,13 @@ static int di_img_fclose(file_t *file, char *rvbuf, int *rvlen)
 static int di_img_open2(direntry_t *dirent, openpars_t *pars, int opentype, file_t **outfp) {
 
 	(void) pars;
-	(void) opentype;
+
+	*outfp = NULL;
+
+	if (opentype != FS_OPEN_DR) {
+		// the image is seen as a directory, so it can not be read or written as a file
+		return CBM_ERROR_FILE_TYPE_MISMATCH;
+	}
 
 	di_img_dirent_t *de = (di_img_dirent_t*) dirent;
 
@@ -4176,6 +4210,9 @@ static int di_img_open2(direntry_t *dirent, openpars_t *pars, int opentype, file
  * contained a "/" - in a Dxx image, files with "/" are completely allowed
  */
 static int di_resolve2(const char **pattern, charset_t cset, file_t **inoutdir) {
+	(void) pattern;
+	(void) cset;
+	(void) inoutdir;
 	return CBM_ERROR_FILE_EXISTS;
 }
 

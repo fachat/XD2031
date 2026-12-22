@@ -284,10 +284,14 @@ fi
 # run scripts
 #
 
+CNT_FAILED=0
+FAILED_SCRIPTS=""
+
 for script in $TESTSCRIPTS; do
 
         echo "====================== Running script $script" >&5
 
+	FAILED=0
 	SOCKET=socket_$script
         RUNNERLOG=runnerlog_$script
 
@@ -304,6 +308,11 @@ for script in $TESTSCRIPTS; do
                         cp ${THISDIR}/${i} ${TMPDIR}/${i}
                 fi;
         done;
+
+	# optionally prepare the run directory, e.g. create subdirectories
+        if test "x$CUSTOMPRECMD" != "x"; then
+                (cd $TMPDIR; sh -c "$CUSTOMPRECMD");
+        fi
 
 	# start server
 
@@ -342,6 +351,7 @@ for script in $TESTSCRIPTS; do
                                 if [ $? -ne 0 ]; then
                                         if [ -s $TMPDIR/$RUNNERLOG ]; then
                                                 echo ">>> Expected errors differ!" >&5
+                                                FAILED=1
                                                 CNT_ERROR=$(($CNT_ERROR+1))
                                                 R=${R_ERR}
                                         else
@@ -363,6 +373,7 @@ for script in $TESTSCRIPTS; do
 				echo "    Script Ok" >&5
 			else
 				echo ">>> Script errors: $RESULT" >&5
+				FAILED=1
 			fi
 		fi
 
@@ -408,6 +419,7 @@ for script in $TESTSCRIPTS; do
                         fi
                         if test $result -eq 1; then
                                  echo ">>> File ${i} differs!" >&5
+                                 FAILED=1
                         elif test $result -eq 2; then
                                  echo ">   File ${i} differs (as expected)!" >&5
                         elif test $result -eq 3; then
@@ -417,6 +429,29 @@ for script in $TESTSCRIPTS; do
                         fi
                 done;
         fi
+
+	# the server ends by itself when the runner is gone
+	if test "x$DEBUG" = "x"; then
+		wait $SERVERPID
+		SERVERRC=$?
+		if test $SERVERRC -ne 0; then
+			echo ">>> Server ended with error $SERVERRC" >&5
+			FAILED=1
+		fi
+	fi
+
+	# optionally check the run directory; must return 0 when ok
+        if test "x$CUSTOMPOSTCMD" != "x"; then
+                if ! (cd $TMPDIR; TEST=`basename $script .trs` bash -c "$CUSTOMPOSTCMD"); then
+			echo ">>> Check of run directory failed" >&5
+			FAILED=1
+		fi
+        fi
+
+	if test $FAILED -ne 0; then
+		CNT_FAILED=$(($CNT_FAILED+1))
+		FAILED_SCRIPTS="$FAILED_SCRIPTS $script"
+	fi
 
 	if test $CLEAN -ge 1; then
 		rm -f $TMPDIR/$SOCKET $DEBUGFILE $TMPDIR/tools_$script;
@@ -436,6 +471,11 @@ if test $CLEAN -ge 2; then
 		rm -f $TMPDIR/$i;
 	done;
 
+	# directories created in CUSTOMPRECMD
+	for i in $CLEANDIRS; do
+		rm -rf "$TMPDIR/$i";
+	done;
+
 	rm -f $TMPDIR/stdout.log
 
 	# only remove work dir if we own it (see option -R)
@@ -446,3 +486,9 @@ else
 	echo "Find debug info in $TMPDIR" >&5
 fi;
 
+# let the caller (make) know
+if test $CNT_FAILED -gt 0; then
+	echo "FAILED:$FAILED_SCRIPTS" >&5
+	exit 1
+fi
+exit 0

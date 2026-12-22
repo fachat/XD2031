@@ -168,7 +168,7 @@ int guess_device(char** device) {
 				                "Please pick one.\n");
 				exit(EXIT_RESPAWN_NEVER);
 			}
-			*device = malloc(strlen(entry->d_name) + 6);
+			*device = mem_alloc_c(strlen(entry->d_name) + 6, "guessed device");
 			strcpy(*device, "/dev/");
 			strcat(*device, entry->d_name);
 		}
@@ -197,6 +197,8 @@ int guess_device(char** device) {
 #include <string.h>
 #include <errno.h>
 #include <ctype.h>
+
+#include "mem.h"
 
 #include "serial.h"
 #include "log.h"
@@ -269,7 +271,7 @@ int guess_device(char** device) {
 	// just a very vague guess
 	static char devicename[] = "COM5";
 	log_info("Using default serial device %s\n", devicename);
-	*device = devicename;
+	*device = mem_alloc_str2(devicename, "guessed device");
 	
 	return EXIT_SUCCESS;
 }

@@ -240,6 +240,8 @@ static void curl_init() {
 			// error handling!
 		}
 
+		handler_set_defaults(&curl_file_handler);
+
 		curl_init_done = 1;
 	}
 }
@@ -993,7 +995,8 @@ static int curl_open2(direntry_t *dirent, openpars_t *pars, int type, file_t **o
 
 	char *p = ((curl_file_t*)dirent->parent)->path;
 	if (p) {
-		cfp->path = p;
+		// the original belongs to the parent
+		cfp->path = mem_alloc_str2(p, "curl_open_path");
 		mem_append_str2(&cfp->path, "/", (char*)dirent->name);
 	} else {
 		cfp->path = mem_alloc_str2((char*)dirent->name, "curl_open_path");

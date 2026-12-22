@@ -1,0 +1,604 @@
+init
+
+message open files and directories must be closed again; tests.sh limits the number of open files
+
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00
+send :FS_OPEN_RD .len 02 00 00 "sub/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+send :FS_CHDIR .len 00 00 00 "sub" 00
+expect :FS_REPLY .len 00 00
+send :FS_CHDIR .len 00 00 00 ".." 00
+expect :FS_REPLY .len 00 00

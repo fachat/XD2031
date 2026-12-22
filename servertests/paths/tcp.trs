@@ -1,0 +1,27 @@
+init
+
+message TCP provider without anyone listening (was: NULL pointer access)
+
+# temporary drive: fault
+send :FS_OPEN_RD .len 00 00 fe "tcp:localhost:1" 00
+expect :FS_REPLY .len 00 3b
+
+# assign: ok
+send :FS_ASSIGN .len 00 00 01 00 fe "tcp:localhost" 00
+expect :FS_REPLY .len 00 00
+
+# open: fault
+send :FS_OPEN_RD .len 00 00 01 "1" 00
+expect :FS_REPLY .len 00 3b
+
+# no directory: 55
+send :FS_CHDIR .len 00 00 01 "x" 00
+expect :FS_REPLY .len 00 37
+
+# server still works
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00

@@ -31,6 +31,9 @@
 mulog_t mu_logging_level = MULOG_DEBUG;
 int mu_numerr = 0;
 
+// number of test cases with at least one error
+static int mu_numfailed = 0;
+
 // internal
 
 #define	MU_INITIAL_TESTLIST	20
@@ -129,10 +132,11 @@ static void mu_exec(test_t *mutest) {
 		mu_log(MULOG_QUIET, "Test %s -> Ok\n", (char*)mutest->name);
 	} else {
 		mu_log(MULOG_QUIET, "Test %s -> %d errors\n", (char*)mutest->name, mu_numerr);
+		mu_numfailed++;
 	}
 }
 
-void mu_run() {
+int mu_run() {
 
 	if (muargp >= muargn) {
 		for (int i = 0; i < num_tests; i++) {
@@ -144,18 +148,24 @@ void mu_run() {
 	while (muargp < muargn) {
 		// execute each test in the command line order
 
+		bool found = false;
 		for (int i = 0; i < num_tests; i++) {
 
 			if (!strcmp(testlist[i].name, muargv[muargp])) {
 				// found
 				test_t *mutest = &testlist[i];
 				mu_exec(mutest);
-				
-				muargp++;
+				found = true;
 				break;	// out of for, back to while
 			}
 		}
+		if (!found) {
+			printf("Unknown test case %s\n", muargv[muargp]);
+			mu_numfailed++;
+		}
+		muargp++;
 	}
+	return mu_numfailed;
 }
 
 void mulog_log(mulog_t level, const char *msg, va_list ap) {

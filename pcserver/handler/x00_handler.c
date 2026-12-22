@@ -168,15 +168,15 @@ static int x00_wrap(direntry_t *dirent, direntry_t **outde) {
 
 	// read x00 header
 	uint8_t x00_buf[X00_HEADER_LEN];
-	int flg;
+	int flg = 0;
 
 	// read p00 header
-	infile->handler->readfile(infile, (char*)x00_buf, X00_HEADER_LEN, &flg, CHARSET_ASCII);
+	int len = infile->handler->readfile(infile, (char*)x00_buf, X00_HEADER_LEN, &flg, CHARSET_ASCII);
 
 	// close file again
 	infile->handler->fclose(infile, NULL, NULL);
 
-	if (strcmp("C64File", (char*)x00_buf) != 0) { 
+	if (len != X00_HEADER_LEN || strcmp("C64File", (char*)x00_buf) != 0) { 
 		// not a C64 x00 file
 		return CBM_ERROR_FILE_NOT_FOUND;
 	}
@@ -188,12 +188,11 @@ static int x00_wrap(direntry_t *dirent, direntry_t **outde) {
 
 	if (x00_buf[0x18] != 0) {
 		// corrupt header - zero is needed here for string termination
-		infile->handler->fclose(infile, NULL, NULL);
 		return CBM_ERROR_FILE_TYPE_MISMATCH;
 	}
 
 	// ok, we found a real x00 file
-	log_info("Found %c00 file '%s' addressed as '%s'\n", typechar, x00_buf+8, name);
+	log_info("Found %c00 file '%s' addressed as '%s'\n", typechar, x00_buf+8, dirent->name);
 
 	// done, alloc x00_file and prepare for operation
 	// no seek necessary, read pointer is already at start of payload
@@ -271,6 +270,11 @@ static int x00_scratch2(direntry_t *dirent) {
 }
 
 static int x00_declose(direntry_t *de) {
+
+	x00_dirent_t *xde = (x00_dirent_t*) de;
+
+	// close the wrapped entry as well
+	xde->parent_de->handler->declose(xde->parent_de);
 
 	mem_free(de);
 

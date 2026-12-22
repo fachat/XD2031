@@ -1,0 +1,39 @@
+init
+
+message wildcards in the directory part of a path (was: use after free, and path not advanced)
+
+# read s*/file2
+send :FS_OPEN_RD .len 02 00 00 "s*/file2" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE2"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read s?b/deep/file3
+send :FS_OPEN_RD .len 02 00 00 "s?b/deep/file3" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE3"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# read s*/d*/file3
+send :FS_OPEN_RD .len 02 00 00 "s*/d*/file3" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE3"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# not found: file not found
+send :FS_OPEN_RD .len 00 00 00 "s*/nodir/x" 00
+expect :FS_REPLY .len 00 3e
+
+# server still works
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00

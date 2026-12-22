@@ -354,9 +354,14 @@ static void dev_dispatch(char *buf, in_device_t *dt) {
 		log_info("CHARSET: %s\n", buf+FSP_DATA);
 		if (tfd == FSFD_CMD) {
 			charset_t c = cconv_getcharset(buf + FSP_DATA);
-			dt->charset = c;
-			//provider_set_ext_charset(buf+FSP_DATA);
-			retbuf[FSP_DATA] = CBM_ERROR_OK;
+			if (c < 0) {
+				// keep the current one; the reply defaults to an error
+				log_error("Unknown charset '%s'\n", buf+FSP_DATA);
+			} else {
+				dt->charset = c;
+				//provider_set_ext_charset(buf+FSP_DATA);
+				retbuf[FSP_DATA] = CBM_ERROR_OK;
+			}
 		}
 		break;
 	case FS_FORMAT:

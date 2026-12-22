@@ -19,3 +19,5 @@ nametest: nametest.c ${NAMESRC} ${TESTSRC}
 	gcc ${CFLAGS} -o $@ ${INCLUDES} ${LIBS} $< ${NAMESRC} ${TESTSRC}
 
 
+
+.PHONY: all tests clean

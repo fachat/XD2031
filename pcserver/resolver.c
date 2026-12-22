@@ -69,7 +69,7 @@ int resolve_endpoint(drive_and_name_t *dname, charset_t cset, int privileged, en
         if (dname->drive == NAMEINFO_LAST_DRIVE) {
 		// this means there was no drive or provider defined; we can just return
 		// as ep has been set to the default value by the caller.
-		return CBM_ERROR_OK;
+		return (*outep != NULL) ? CBM_ERROR_OK : CBM_ERROR_DRIVE_NOT_READY;
         }
 
 	if (dname->drive == NAMEINFO_UNDEF_DRIVE) {
@@ -115,7 +115,7 @@ int resolve_endpoint(drive_and_name_t *dname, charset_t cset, int privileged, en
                 } else {
                         log_info("No provider name given for undef'd drive '%s', trying default %s\n",
                                                               dname->drivename, (*outep)?(*outep)->ptype->name:"-");
-			return CBM_ERROR_OK;
+			return (*outep != NULL) ? CBM_ERROR_OK : CBM_ERROR_DRIVE_NOT_READY;
                 }
         }
 
@@ -133,15 +133,34 @@ int resolve_endpoint(drive_and_name_t *dname, charset_t cset, int privileged, en
 
 
 /**
+ * open the root directory of an endpoint, as start for resolve_dir().
+ * This may fail, e.g. when the directory has been removed in the meantime.
+ */
+int resolve_root(endpoint_t *ep, file_t **outdir) {
+
+	*outdir = (ep == NULL) ? NULL : endpoint_root(ep);
+
+	return (*outdir != NULL) ? CBM_ERROR_OK : CBM_ERROR_DRIVE_NOT_READY;
+}
+
+/**
  * resolve a given file-path (pattern) from the directory given in *dir,
  * to the final directory (returned in *dir)
  * and the filename rest of the given file-path (returned in pattern)
+ *
+ * Ownership: on the way directories are closed and replaced by their subdirectories.
+ * On return - with or without error - *inoutdir is the one directory that is still open,
+ * and the caller has to close it.
  */
 int resolve_dir(const char **pattern, charset_t cset, file_t **inoutdir) {
 
 	int rv = CBM_ERROR_OK;
 	drive_and_name_t dnt;
 	file_t *dir = *inoutdir;
+
+	if (dir == NULL) {
+		return CBM_ERROR_DRIVE_NOT_READY;
+	}
 
 	drive_and_name_init(&dnt);
 
@@ -158,32 +177,32 @@ int resolve_dir(const char **pattern, charset_t cset, file_t **inoutdir) {
 
 		if (rv == CBM_ERROR_SYNTAX_WILDCARDS || rv == CBM_ERROR_DIR_NOT_FOUND) {
 
-			direntry_t *de;
-			const char *p = *pattern;
+			direntry_t *de = NULL;
 			int rdflag = 0;
 			file_t *fp = NULL;
 
-			dnt.name = p;
+			dnt.name = (uint8_t*) *pattern;
 			rv = resolve_scan_int(dir, &dnt, 1, true, cset, false, &de, &rdflag);
 
 			if (rv == CBM_ERROR_OK) {
 				// open the found dir entry
 				rv = de->handler->open2(de, NULL, FS_OPEN_DR, &fp);
 
+				// the entry may be part of the old dir, so release it first
+				de->handler->declose(de);
+				de = NULL;
+
 				if (rv == CBM_ERROR_OK) {
-					// close old dir
+					// replace old dir with new scan dir
 					dir->handler->fclose(dir, NULL, NULL);
-					// new scan dir
 					dir = fp;
-					*pattern = p;
+					// is behind the path part that has just been matched
+					*pattern = (const char*) dnt.name;
 
 					if (!strchr(*pattern, '/')) {
 						rv = CBM_ERROR_FILE_EXISTS;
 					}
 				}
-				de->handler->declose(de);
-				de = NULL;
-
 			}
 		}
 
@@ -198,9 +217,8 @@ int resolve_dir(const char **pattern, charset_t cset, file_t **inoutdir) {
 	
 	} while(rv == CBM_ERROR_OK);
 
-	if (rv == CBM_ERROR_OK) {
-		*inoutdir = dir;
-	}
+	*inoutdir = dir;
+
 	return rv;
 }
 
@@ -226,9 +244,16 @@ int resolve_dir(const char **pattern, charset_t cset, file_t **inoutdir) {
 static int resolve_scan_int(file_t *dir, drive_and_name_t *pattern, int num_pattern, bool fixpattern, 
 		charset_t outcset, bool isdirscan, direntry_t **outde, int *rdflag) {
 
-	log_debug("resolve_scan: pattern='%s'\n", *pattern);
+	log_debug("resolve_scan: pattern='%s'\n", pattern->name);
 
 	int rv = CBM_ERROR_OK;
+	int flag = 0;
+
+	*outde = NULL;
+	if (rdflag == NULL) {
+		// not all callers are interested, but the handlers rely on it
+		rdflag = &flag;
+	}
 
         const char *scanpattern = NULL;
         const char *name = NULL;
@@ -287,6 +312,7 @@ static int resolve_scan_int(file_t *dir, drive_and_name_t *pattern, int num_patt
 
 		if (!found) {
 			direntry->handler->declose(direntry);
+			direntry = NULL;
 		}
 
         } while (!found);
@@ -295,7 +321,11 @@ static int resolve_scan_int(file_t *dir, drive_and_name_t *pattern, int num_patt
 		if (*scanpattern == '/') {
 			scanpattern++;
 		}
-		pattern[0].name = scanpattern;
+		pattern[0].name = (uint8_t*) scanpattern;
+	}
+	if (rv == CBM_ERROR_OK && direntry == NULL) {
+		// end of directory
+		rv = CBM_ERROR_FILE_NOT_FOUND;
 	}
 	*outde = direntry;
 
@@ -319,7 +349,7 @@ int resolve_open(file_t *dir,
 
         file_t *file = NULL;
         int rdflag = 0;
-        direntry_t *dirent;
+        direntry_t *dirent = NULL;
 
         // now resolve the actual filename
         int rv = resolve_scan_int(dir, inname, 1, true, cset, false, &dirent, &rdflag);
@@ -398,7 +428,7 @@ int resolve_open(file_t *dir,
                         break;
                 }
 
-                if (rv == CBM_ERROR_OK) {
+                if (rv == CBM_ERROR_OK && file != NULL) {
                         if (pars->recordlen != 0) {
                                 if (file->recordlen != pars->recordlen
                                         || file->type != FS_DIR_TYPE_REL) {
@@ -408,17 +438,21 @@ int resolve_open(file_t *dir,
                 }
 
                 if (file != NULL) {
-                        if (type == FS_OPEN_AP) {
-                                rv = file->handler->seek(file, 0, SEEKFLAG_END);
+                        if (type == FS_OPEN_AP && (rv == CBM_ERROR_OK || rv == CBM_ERROR_OPEN_REL)) {
+                                int err = file->handler->seek(file, 0, SEEKFLAG_END);
+				if (err != CBM_ERROR_OK) {
+					rv = err;
+				}
                         }
 
                         *outfile = file;
                 }
-		if (dirent) {
-			dirent->handler->declose(dirent);
-			dirent = NULL;
-		}
         }
+
+	if (dirent) {
+		dirent->handler->declose(dirent);
+		dirent = NULL;
+	}
 
         log_info("File open gave %d\n", rv);
 

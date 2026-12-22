@@ -1,0 +1,39 @@
+init
+
+message directory with damaged files (was: closed twice)
+
+# list b*
+entry :FS_DATA .len 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 00
+entry :FS_DATA .len 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 00 "bad.d64" 00
+entry :FS_DATA .len 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 00 "bad.P00" 00
+send :FS_OPEN_DR .len 01 00 00 "b*" 00
+expect :FS_REPLY .len 01 00
+send :FS_READ .len 01
+expectentry
+send :FS_READ .len 01
+expectentry
+send :FS_READ .len 01
+expectentry
+send :FS_READ .len 01
+expect :FS_DATA_EOF .len 01 .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign .ign 02 00
+send :FS_CLOSE .len 01
+expect :FS_REPLY .len 01 00
+
+# short x00 file: ok
+send :FS_OPEN_RD .len 02 00 00 "short.S00" 00
+expect :FS_REPLY .len 02 00
+
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00
+
+# invalid image: file type mismatch
+send :FS_CHDIR .len 00 00 00 "bad.d64" 00
+expect :FS_REPLY .len 00 40
+
+# server still works
+send :FS_OPEN_RD .len 02 00 00 "file1" 00
+expect :FS_REPLY .len 02 00
+send :FS_READ .len 02
+expect :FS_DATA_EOF .len 02 "FILE1"
+send :FS_CLOSE .len 02
+expect :FS_REPLY .len 02 00

@@ -83,6 +83,8 @@ static err_t main_assign(const char *param, void *extra, int ival) {
 static err_t main_set_param(const char *param, void *extra, int ival) {
 	(void) ival;
 	char **x = (char**)extra;
+	// may have been set before, e.g. in the config file
+	mem_free(*x);
 	*x = mem_alloc_str2(param, "param");
 
 	return E_OK;
@@ -121,7 +123,7 @@ static cmdline_t main_options[] = {
 		"Set name of config file instead of default ~/.xdconfig", NULL },
         { "daemon", 	"D",	CMDL_RUN,	PARTYPE_FLAG,   NULL, main_set_daemon, NULL,
 		"Run as daemon, disable cli user interface.", NULL },
-	{ "device",	"d",	CMDL_RUN,	PARTYPE_PARAM,	cmdline_set_param, NULL, &device_name,
+	{ "device",	"d",	CMDL_RUN,	PARTYPE_PARAM,	main_set_param, NULL, &device_name,
 		"Set name of device to use. Use 'auto' for autodetection (default)i\n"
 		"Use 'none' if no device should be opened (and no socket either)'", NULL },
 #ifndef _WIN32
@@ -386,12 +388,14 @@ int main(int argc, char *argv[]) {
 	}
 
 	if(socket_name == NULL && (device_name == NULL || !strcmp("auto", device_name))) {
+		mem_free(device_name);
 		int rv = guess_device(&device_name);
 		if (rv) {
 			end(rv);
 		}
 	}
 	if(device_name != NULL && !strcmp("-", device_name)) {
+		mem_free(device_name);
 		device_name = NULL; 	// use stdin/out
 		use_stdio = true;
 	}

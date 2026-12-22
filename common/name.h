@@ -176,7 +176,7 @@ uint8_t assemble_filename_packet(uint8_t * trg, nameinfo_t * nameinfo);
 cbm_errno_t parse_filename_packet(uint8_t * src, uint8_t len, openpars_t *pars, drive_and_name_t * names, int *num_files);
 
 /*
- * frees all the memory from a drive_and_name_t (must have been allocated separately)
+ * frees an allocated array of drive_and_name_t, including the names in it
  */
 static inline void drive_and_name_free(drive_and_name_t *dnt, int num_dnt) {
 	
@@ -184,9 +184,12 @@ static inline void drive_and_name_free(drive_and_name_t *dnt, int num_dnt) {
 		return;
 	}
 	for (int i = 0; i < num_dnt; i++) {
-		mem_free(dnt[i].drivename);
-		mem_free(dnt[i].name);
+		// note: the resolver moves the "name" pointer along the path, so we
+		// need to use the original pointers here
+		mem_free(dnt[i].drivename_m);
+		mem_free(dnt[i].name_m);
 	}
+	mem_free(dnt);
 }
 
 #endif

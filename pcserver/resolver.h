@@ -44,6 +44,12 @@
 int resolve_endpoint(drive_and_name_t *dname, charset_t cset, int privileged, endpoint_t **ep);
 
 /**
+ * open the root directory of an endpoint, as start for resolve_dir().
+ * Returns CBM_ERROR_DRIVE_NOT_READY and sets *outdir to NULL if that fails.
+ */
+int resolve_root(endpoint_t *ep, file_t **outdir);
+
+/**
  * resolve a given file-path (pattern) from the start directory (given in inoutdir),
  * to the final directory (returned in inoutdir)
  * and the filename rest of the given file-path (returned in pattern)

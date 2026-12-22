@@ -16,8 +16,8 @@ static void fuzz_nameinfo(nameinfo_t *nameinfo) {
 	// fuzz with garbage
 	nameinfo->access = 1;
 	nameinfo->options = 2;
-	nameinfo->drive = 96;
-	nameinfo->name = NULL;	//(char*)7697;
+	nameinfo->trg.drive = 96;
+	nameinfo->trg.name = NULL;	//(char*)7697;
 }
 
 static uint8_t buf[BUFLEN];
@@ -40,8 +40,8 @@ void name_without_anything_to_open()
 
 	parse(filename, &nameinfo, 0);
 
-	mu_assert_info("nameinfo drive", nameinfo.drive == NAMEINFO_UNUSED_DRIVE);
-	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.name, filename);
+	mu_assert_info("nameinfo drive", nameinfo.trg.drive == NAMEINFO_UNUSED_DRIVE);
+	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.trg.name, filename);
 	mu_assert_info("nameinfo access", nameinfo.access == 0);
 	mu_assert_info("nameinfo options", nameinfo.options == 0);
 	mu_assert_info("nameinfo cmd", nameinfo.cmd == CMD_NONE);
@@ -57,8 +57,8 @@ void name_with_drive_to_open()
 
 	parse(filename, &nameinfo, 0);
 
-	mu_assert_info("nameinfo drive", nameinfo.drive == 3);
-	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.name, filename+2);
+	mu_assert_info("nameinfo drive", nameinfo.trg.drive == 3);
+	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.trg.name, filename+2);
 	mu_assert_info("nameinfo access", nameinfo.access == 0);
 	mu_assert_info("nameinfo options", nameinfo.options == 0);
 	mu_assert_info("nameinfo cmd", nameinfo.cmd == CMD_NONE);
@@ -70,12 +70,13 @@ void name_without_anything_to_load()
 
 	fuzz_nameinfo(&nameinfo);
 
-	char *filename="testname,r";
+	// options are uppercase, as PETSCII lowercase letters have the ASCII uppercase codes
+	char *filename="testname,R";
 
 	parse(filename, &nameinfo, 0);
 
-	mu_assert_info("nameinfo drive", nameinfo.drive == NAMEINFO_UNUSED_DRIVE);
-	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.name, filename);
+	mu_assert_info("nameinfo drive", nameinfo.trg.drive == NAMEINFO_UNUSED_DRIVE);
+	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.trg.name, "testname");
 	mu_assert_info("nameinfo access", nameinfo.access == 'R');
 	mu_assert_info("nameinfo options", nameinfo.options == 0);
 	mu_assert_info("nameinfo cmd", nameinfo.cmd == CMD_NONE);
@@ -91,8 +92,8 @@ void name_with_drive_to_load()
 
 	parse(filename, &nameinfo, 0);
 
-	mu_assert_info("nameinfo drive", nameinfo.drive == 3);
-	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.name, filename);
+	mu_assert_info("nameinfo drive", nameinfo.trg.drive == 4);
+	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.trg.name, filename+2);
 	mu_assert_info("nameinfo access", nameinfo.access == 0);
 	mu_assert_info("nameinfo options", nameinfo.options == 0);
 	mu_assert_info("nameinfo cmd", nameinfo.cmd == CMD_NONE);
@@ -106,10 +107,12 @@ void cmd_without_anything_short()
 
 	char *filename="I";
 
-	parse(filename, &nameinfo, 0);
+	parse(filename, &nameinfo, PARSEHINT_COMMAND);
 
-	mu_assert_info("nameinfo drive", nameinfo.drive == NAMEINFO_UNUSED_DRIVE);
-	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.name, "");
+	// commands without "=" have their parameter in file[0], not in trg
+	mu_assert_info("nameinfo num_files", nameinfo.num_files == 1);
+	mu_assert_info("nameinfo drive", nameinfo.file[0].drive == NAMEINFO_UNUSED_DRIVE);
+	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.file[0].name, "");
 	mu_assert_info("nameinfo access", nameinfo.access == 0);
 	mu_assert_info("nameinfo options", nameinfo.options == 0);
 	mu_assert_info("nameinfo cmd", nameinfo.cmd == CMD_INITIALIZE);
@@ -123,10 +126,12 @@ void cmd_without_anything_med()
 
 	char *filename="INITIA";
 
-	parse(filename, &nameinfo, 0);
+	parse(filename, &nameinfo, PARSEHINT_COMMAND);
 
-	mu_assert_info("nameinfo drive", nameinfo.drive == NAMEINFO_UNUSED_DRIVE);
-	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.name, "");
+	// commands without "=" have their parameter in file[0], not in trg
+	mu_assert_info("nameinfo num_files", nameinfo.num_files == 1);
+	mu_assert_info("nameinfo drive", nameinfo.file[0].drive == NAMEINFO_UNUSED_DRIVE);
+	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.file[0].name, "");
 	mu_assert_info("nameinfo access", nameinfo.access == 0);
 	mu_assert_info("nameinfo options", nameinfo.options == 0);
 	mu_assert_info("nameinfo cmd", nameinfo.cmd == CMD_INITIALIZE);
@@ -140,10 +145,12 @@ void cmd_without_anything_exact()
 
 	char *filename="INITIALIZE";
 
-	parse(filename, &nameinfo, 0);
+	parse(filename, &nameinfo, PARSEHINT_COMMAND);
 
-	mu_assert_info("nameinfo drive", nameinfo.drive == NAMEINFO_UNUSED_DRIVE);
-	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.name, "");
+	// commands without "=" have their parameter in file[0], not in trg
+	mu_assert_info("nameinfo num_files", nameinfo.num_files == 1);
+	mu_assert_info("nameinfo drive", nameinfo.file[0].drive == NAMEINFO_UNUSED_DRIVE);
+	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.file[0].name, "");
 	mu_assert_info("nameinfo access", nameinfo.access == 0);
 	mu_assert_info("nameinfo options", nameinfo.options == 0);
 	mu_assert_info("nameinfo cmd", nameinfo.cmd == CMD_INITIALIZE);
@@ -157,10 +164,13 @@ void cmd_without_anything_too_long()
 
 	char *filename="INITIALIZEXYZ";
 
-	parse(filename, &nameinfo, 0);
+	// what is left after the command name is the parameter
+	parse(filename, &nameinfo, PARSEHINT_COMMAND);
 
-	mu_assert_info("nameinfo drive", nameinfo.drive == NAMEINFO_UNUSED_DRIVE);
-	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.name, "");
+	// commands without "=" have their parameter in file[0], not in trg
+	mu_assert_info("nameinfo num_files", nameinfo.num_files == 1);
+	mu_assert_info("nameinfo drive", nameinfo.file[0].drive == NAMEINFO_UNUSED_DRIVE);
+	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.file[0].name, "XYZ");
 	mu_assert_info("nameinfo access", nameinfo.access == 0);
 	mu_assert_info("nameinfo options", nameinfo.options == 0);
 	mu_assert_info("nameinfo cmd", nameinfo.cmd == CMD_INITIALIZE);
@@ -174,10 +184,11 @@ void cmd_with_drive_short()
 
 	char *filename="I0";
 
-	parse(filename, &nameinfo, 0);
+	// without colon the "0" is not parsed as drive, but is passed on as parameter
+	parse(filename, &nameinfo, PARSEHINT_COMMAND);
 
-	mu_assert_info("nameinfo drive", nameinfo.drive == 0);
-	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.name, "");
+	mu_assert_info("nameinfo drive", nameinfo.file[0].drive == NAMEINFO_UNUSED_DRIVE);
+	mu_assert_info_str_eq("nameinfo filename", (char*)nameinfo.file[0].name, "0");
 	mu_assert_info("nameinfo access", nameinfo.access == 0);
 	mu_assert_info("nameinfo options", nameinfo.options == 0);
 	mu_assert_info("nameinfo cmd", nameinfo.cmd == CMD_INITIALIZE);
@@ -187,11 +198,11 @@ void cmd_with_drive_short()
 
 int main(int argc, const char *argv[]) {
 
-	int number_failed = 0;
-
 	mu_init(argc, argv);
 
 	mu_add("name_without_anything_to_open", name_without_anything_to_open);
+	mu_add("name_with_drive_to_open", name_with_drive_to_open);
+	mu_add("name_with_drive_to_load", name_with_drive_to_load);
 	mu_add("name_without_anything_to_load", name_without_anything_to_load);
 	mu_add("cmd_without_anything_short", cmd_without_anything_short);
 	mu_add("cmd_without_anything_med", cmd_without_anything_med);
@@ -199,7 +210,7 @@ int main(int argc, const char *argv[]) {
 	mu_add("cmd_without_anything_too_long", cmd_without_anything_too_long);
 	mu_add("cmd_with_drive_short", cmd_with_drive_short);
 
-	mu_run();
+	int number_failed = mu_run();
 
 	return (number_failed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

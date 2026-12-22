@@ -72,32 +72,32 @@ void channel_free(int channo) {
         }
 }
 
-void channel_set(int channo, file_t *fp) {
+bool channel_set(int channo, file_t *fp) {
        int i;
-        for(i=0;i<MAX_NUMBER_OF_ENDPOINTS;i++) {
-               // we overwrite existing entries, to "heal" leftover cruft
-               // just in case...
-		if (chantable[i].channo == channo) {
-			log_error("Closing leftover file for channel %d\n", channo);
-			if (chantable[i].fp != NULL) {
-				chantable[i].fp->handler->fclose(chantable[i].fp, NULL, NULL);
-			}
-			chantable[i].fp = NULL;
-			chantable[i].channo = -1;
-			chantable[i].num_pattern = 0;
-			chantable[i].searchpattern = NULL;
-		        chantable[i].searchdrv = -1;
+
+       // we overwrite an existing entry, to "heal" leftover cruft
+       // just in case...
+       chan_t *old = channel_get(channo);
+       if (old != NULL) {
+		log_error("Closing leftover file for channel %d\n", channo);
+		if (old->fp != NULL) {
+			old->fp->handler->fclose(old->fp, NULL, NULL);
 		}
+		channel_free(channo);
+       }
+
+        for(i=0;i<MAX_NUMBER_OF_ENDPOINTS;i++) {
                if (chantable[i].channo == -1) {
                        chantable[i].channo = channo;
                        chantable[i].fp = fp;
 		       chantable[i].num_pattern = 0;
 		       chantable[i].searchpattern = NULL;
 		       chantable[i].searchdrv = -1;
-                       return;
+                       return true;
                }
         }
        log_error("Did not find free ep slot for channel %d\n", channo);
+       return false;
 }
 
 

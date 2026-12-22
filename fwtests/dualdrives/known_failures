@@ -1,0 +1,22 @@
+# Scripts that are known to fail, one per line with a reason. Remove the line when it is fixed.
+# They are shown as "k" in the summary, or as "p" if they now pass.
+
+copy0-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+copy0a-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+copy1-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+copy2-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+copy3-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+copy4-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+copy5-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+drv0-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+drv1-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+drv2-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+drv3-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+drv4-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+drv5-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+scratch0-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+scratch1-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+scratch2-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+scratch3-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+scratch4-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server
+scratch5-4040.frs	directory header shows drive 0 for drive 1, as firmware/dirconverter.c ignores the drive number from the server

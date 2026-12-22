@@ -215,6 +215,9 @@ static void fsp_free_ep(registry_t *reg, void *en) {
 	(void) reg;
 	fs_endpoint_t *fep = (fs_endpoint_t*) en;
 
+	// make sure it is only free'd below, not when its last file is closed
+	fep->base.is_assigned = 1;
+
 	reg_free(&(fep->base.files), fsp_free_file);
 
 	if (fep->basepath) {
@@ -243,6 +246,8 @@ static void fsp_init() {
 	// register provider
 
 	provider_register(&fs_provider);
+
+	handler_set_defaults(&fs_file_handler);
 }
 
 
@@ -305,12 +310,12 @@ static int close_fd(File *file) {
 	// remove file from endpoint registry
 	reg_remove(&(ep->files), file);
 
-	// CHECK: only do this if endpoint is temporary?
-	//if (ep->is_temporary && reg_size(&(ep->files)) == 0) {
-	//	fsp_free(ep);
-	//}
-
 	mem_free(file);
+
+	if (!ep->is_temporary && ep->is_assigned == 0 && reg_size(&(ep->files)) == 0) {
+		// the drive has been re-assigned (e.g. with CD) while the file was still open
+		fsp_free(ep);
+	}
 
 	return er;
 }
@@ -335,6 +340,7 @@ static void fsp_free(endpoint_t *ep) {
 	free(cep->basepath);
 	// others are mem_alloc'd
 	mem_free(cep->curpath);
+	reg_free(&ep->files, NULL);
         mem_free(ep);
 }
 
@@ -437,6 +443,10 @@ static int fsp_to_endpoint(file_t *file, endpoint_t **outep) {
 
 	// basepath is real malloc'd, not mem_alloc_*'d
 	char *basepath = os_realpath(fp->ospath);
+	if (basepath == NULL) {
+		log_errno("Unable to get real path for '%s'", fp->ospath);
+		return CBM_ERROR_DIR_NOT_FOUND;
+	}
 
 	// alloc and init a new endpoint struct
 	fs_endpoint_t *fsep = mem_alloc(&endpoint_type);
@@ -1013,9 +1023,10 @@ static int fs_direntry2(file_t *fp, direntry_t **outentry, int isdirscan, int *r
 				dirent->size = 0;
 				memset(&dirent->moddate, 0, sizeof(dirent->moddate));
 
-		            	int rvx = stat(ospath, &sbuf);
+				// there is no real path for example for a dangling symlink
+		            	int rvx = (ospath == NULL) ? -1 : stat(ospath, &sbuf);
         		    	if (rvx < 0) {
-                			log_errno("Problem stat'ing dir entry (%s) -> %s", file->de->d_name, strerror(errno));
+                			log_errno("Problem stat'ing dir entry (%s)", file->de->d_name);
         		    	} else {
 
 			  	  	dirent->mode = FS_DIR_MOD_FIL;
@@ -1045,6 +1056,8 @@ static int fs_direntry2(file_t *fp, direntry_t **outentry, int isdirscan, int *r
 						dirent->mode = FS_DIR_MOD_DIR;
 					}
 				}
+				free(ospath);
+				ospath = NULL;
 	  			*outentry = dirent;
 				break;
 			}
@@ -1198,6 +1211,11 @@ static int write_file(File *file, const char *buf, int len, int is_eof) {
 
 	FILE *fp = file->fp;
 
+	if (fp == NULL) {
+		// e.g. closed after an earlier write error
+		return -CBM_ERROR_FAULT;
+	}
+
 	if (file->file.recordlen > 0) {
 		long curpos = ftell(fp);
 		long cursize = file_get_size(fp);
@@ -1277,6 +1295,7 @@ static int fs_move2(direntry_t *dirent, file_t *todir, const char *toname, chars
 #endif
 
 	if (strchr(toname, dir_separator_char()) != NULL) {
+		free(frompath);
 		return CBM_ERROR_DIR_ERROR;
 	}
 
@@ -1304,6 +1323,7 @@ static int fs_move2(direntry_t *dirent, file_t *todir, const char *toname, chars
 
 	free(newreal);
 	mem_free(topath);
+	mem_free(tmpname);
 	free(frompath);
 
 	return er;
@@ -1315,8 +1335,6 @@ static int fs_mkdir(file_t *file, const char *name, charset_t cset, openpars_t *
 	int er = CBM_ERROR_FAULT;
 
 	(void) pars;	// silence unused warning
-
-	fs_endpoint_t *fsep = (fs_endpoint_t*) file->endpoint;
 
 	bool matched = false;
         const char *p = cconv_scan(name, cset, dir_separator_char(), "*?", &matched);
@@ -1334,7 +1352,7 @@ static int fs_mkdir(file_t *file, const char *name, charset_t cset, openpars_t *
         // convert filename to external charset
         const char *tmpnamep = conv_name_alloc(name, cset, CHARSET_ASCII);
 
-	char *newpath = malloc_path(fsep->curpath, tmpnamep);
+	char *newpath = malloc_path(((File*)file)->ospath, tmpnamep);
 
 	mem_free(tmpnamep);
 
@@ -1342,8 +1360,8 @@ static int fs_mkdir(file_t *file, const char *name, charset_t cset, openpars_t *
 
 	if (newreal != NULL) {
 		// file or directory exists
-		log_errno("Error finding directory path %s", newpath);
-		er = errno_to_error(errno);
+		log_error("Directory or file exists: %s\n", newpath);
+		er = CBM_ERROR_FILE_EXISTS;
 	} else {
 		mode_t oldmask=umask(0);
 		int rv = os_mkdir(newpath, 0755);
@@ -1379,7 +1397,8 @@ static int fs_rmdir2(direntry_t *dirent) {
 		rv = errno_to_error(errno);
 	}
 
-	mem_free(newospath);
+	// allocated by str_concat_os(), i.e. with malloc
+	free((void*)newospath);
 	return rv;
 }
 
@@ -1415,12 +1434,12 @@ static int readfile(file_t *fp, char *retbuf, int len, int *readflag, charset_t 
 #endif
 	int rv = fs_open_temp(f);
 	if (rv != CBM_ERROR_OK) {
-		return rv;
+		return -rv;
 	}
 
 	if (f->dp) {
 		// read a directory entry
-		rv = CBM_ERROR_FAULT; //read_dir(f, retbuf, len, outcset, readflag);
+		rv = -CBM_ERROR_FAULT; //read_dir(f, retbuf, len, outcset, readflag);
 	} else
 	if (f->fp) {
 		// read a file
@@ -1580,9 +1599,16 @@ static File* create_file(direntry_t *dirent) {
 static int fs_open2(direntry_t *dirent, openpars_t *pars, int type, file_t **outfile) {
 
 	File *file = create_file(dirent);
-	*outfile = (file_t*) file;
 
-	return fs_open((file_t*) file, pars, type);
+	int rv = fs_open((file_t*) file, pars, type);
+
+	if (rv == CBM_ERROR_OK) {
+		*outfile = (file_t*) file;
+	} else {
+		close_fd(file);
+		*outfile = NULL;
+	}
+	return rv;
 }
 
 
@@ -1699,6 +1725,8 @@ static int fs_resolve2(const char **pattern, charset_t cset, file_t **inoutdir) 
 			return CBM_ERROR_DIR_NOT_FOUND;
 		}
 	
+		mem_free(tmpname);
+
 		// create new struct for subdir
 	
 		File *newfp = reserve_file((fs_endpoint_t*)fp->file.endpoint);
@@ -1733,7 +1761,17 @@ static int fs_equals(file_t *thisfile, file_t *otherfile) {
 		return 1;
 	}
 
-	return strcmp(((File*)thisfile)->ospath, ((File*)otherfile)->ospath);
+	const char *thispath = ((File*)thisfile)->ospath;
+	const char *otherpath = ((File*)otherfile)->ospath;
+
+	// the same file can be reached with different paths, e.g. "a/../b" and "b"
+	struct stat thisstat;
+	struct stat otherstat;
+	if (stat(thispath, &thisstat) == 0 && stat(otherpath, &otherstat) == 0 && thisstat.st_ino != 0) {
+		return (thisstat.st_dev == otherstat.st_dev && thisstat.st_ino == otherstat.st_ino) ? 0 : 1;
+	}
+
+	return strcmp(thispath, otherpath) ? 1 : 0;
 }
 
 // ----------------------------------------------------------------------------------

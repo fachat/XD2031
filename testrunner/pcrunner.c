@@ -107,6 +107,8 @@ cmd_tab_t cmds[] = {
 	{ "errmsg", 6, parse_msg },
 	{ "init", 4, parse_init },
 	{ "channel", 7, parse_msg },
+	{ "entry", 5, parse_buf },
+	{ "expectentry", 11, parse_msg },
 	{ NULL, 0, NULL }
 };
 
@@ -117,6 +119,12 @@ cmd_tab_t cmds[] = {
 #define CMD_ERRMSG	3
 #define CMD_INIT	4
 #define CMD_CHANNEL	5
+// "entry" adds a packet to a pool of expected packets, "expectentry" then receives
+// a packet that must match any one of the pool, and removes it from there.
+// This is used for directory entries, where the order depends on the host file system.
+// When the script ends, the pool must be empty.
+#define CMD_ENTRY	6
+#define CMD_EXPECTENTRY	7
 
 
  
@@ -272,6 +280,54 @@ int compare_packet(int fd, const char *inbuffer, const char *mask, const int inb
 }
 
 
+// run the scriptlets to fill in lengths and to create the compare mask
+static void prepare_expect(line_t *line) {
+
+	scriptlet_t *scr = NULL;
+
+	line->mask = mem_alloc_c(line->length, "line_mask");
+	memset(line->mask, 0xff, line->length);
+	for (int i = 0; (scr = reg_get(&line->scriptlets, i)) != NULL; i++) {
+		if (scr->exec != NULL) {
+			scr->exec(line, scr);
+		}
+	}
+}
+
+// receive a packet, find it in the pool of entries, and remove it from there
+static int compare_entry(int fd, registry_t *pool, int curpos) {
+	char buffer[8192];
+
+	int cnt = read_packet(fd, buffer, sizeof(buffer));
+	if (cnt <= 0) {
+		log_error("No packet received at line %d\n", curpos);
+		return 2;
+	}
+	if (trace) {
+		log_hexdump2(buffer, cnt, 0, "Rxd   : ");
+	}
+
+	line_t *line = NULL;
+	for (int i = 0; (line = reg_get(pool, i)) != NULL; i++) {
+		int match = (cnt == line->length);
+		for (int j = 0; match && j < cnt; j++) {
+			match = !((line->buffer[j] ^ buffer[j]) & line->mask[j]);
+		}
+		if (match) {
+			mem_free(line->mask);
+			line->mask = NULL;
+			reg_remove(pool, line);
+			return 0;
+		}
+	}
+	log_error("Received entry not found in expected entries at line %d\n", curpos);
+	log_hexdump2(buffer, cnt, 0, "Rxd   : ");
+	for (int i = 0; (line = reg_get(pool, i)) != NULL; i++) {
+		log_hexdump2(line->buffer, line->length, 0, "Entry : ");
+	}
+	return 1;
+}
+
 /**
  * returns the status of the execution
  *  0 = normal end
@@ -291,6 +347,9 @@ int execute_script(int sockfd, int toolsfd, registry_t *script) {
 
 	// guaranteed to be valid; toolsfd may be not set (<0)
 	int curfd = sockfd;
+
+	registry_t pool;
+	reg_init(&pool, "expected_entries", 10);
 
 	while ( (err == 0) && (line = reg_get(script, curpos)) != NULL) {
 
@@ -325,13 +384,7 @@ int execute_script(int sockfd, int toolsfd, registry_t *script) {
 			}
 			break;
 		case CMD_EXPECT:
-			line->mask = mem_alloc_c(line->length, "line_mask");
-			memset(line->mask, 0xff, line->length);
-			for (int i = 0; (scr = reg_get(&line->scriptlets, i)) != NULL; i++) {
-				if (scr->exec != NULL) {
-					scr->exec(line, scr);
-				}
-			}
+			prepare_expect(line);
 			err = compare_packet(curfd, line->buffer, line->mask, line->length, lineno);
 			mem_free(line->mask);
 			line->mask = NULL;
@@ -353,6 +406,15 @@ int execute_script(int sockfd, int toolsfd, registry_t *script) {
 				return 1;
 			}
 			break;
+		case CMD_ENTRY:
+			prepare_expect(line);
+			reg_append(&pool, line);
+			break;
+		case CMD_EXPECTENTRY:
+			if (compare_entry(curfd, &pool, lineno)) {
+				return 1;
+			}
+			break;
 		case CMD_CHANNEL:
 			if ((!strcmp("tools", line->buffer)) && toolsfd >= 0) {
 				curfd = toolsfd;
@@ -368,6 +430,10 @@ int execute_script(int sockfd, int toolsfd, registry_t *script) {
 		curpos++;
 	}
 
+	if (reg_size(&pool) != 0) {
+		log_error("%d expected entries have not been received\n", reg_size(&pool));
+		return 1;
+	}
 	return 0;
 }
 
