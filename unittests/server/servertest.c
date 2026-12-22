@@ -50,6 +50,7 @@
 #include "drives.h"
 #include "channel.h"
 #include "cmd.h"
+#include "xcmd.h"
 
 #define	CHAN	2
 
@@ -312,6 +313,25 @@ static void wildcards() {
 		strcat(msg, " (advanced)");
 		eq(msg, compare_pattern(t[i].name, t[i].pattern, true) != 0, t[i].advanced);
 	}
+}
+
+// options from the config file or console come from a buffer that is reused
+static void xcmds() {
+
+	char buf[20];
+
+	setup();
+	// more than the initial capacity
+	for (int i = 0; i < 15; i++) {
+		sprintf(buf, "iec:U=%d", i);
+		xcmd_register(buf);
+	}
+	strcpy(buf, "garbage");
+
+	eq("number of xcmds", xcmd_num_options(), 15);
+	mu_assert_info_str_eq("first xcmd", xcmd_option(0), "iec:U=0");
+	mu_assert_info_str_eq("last xcmd", xcmd_option(14), "iec:U=14");
+	done();
 }
 
 static void options() {
@@ -1183,6 +1203,7 @@ int main(int argc, const char *argv[]) {
 
 	mu_add("wildcards", wildcards);
 	mu_add("options", options);
+	mu_add("xcmds", xcmds);
 	mu_add("packets", packets);
 	mu_add("drives", drives);
 	mu_add("channels", channels);

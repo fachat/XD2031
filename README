@@ -71,28 +71,37 @@ The server can then be configured with some command line options:
 		path to the serial device where the server communicates
 		with the firmware
 
-	-A<drv>:<provider-string>
+	-A<drv>:=<provider>:<parameter>
 		This "assign" command allows defining what is behind
 		a "drive" in Commodore terms. The code allows for using
 		ten different drive numbers (as opposed to the common
 		two), so you can have drive numbers 0-9. 
-		The provider-string is special in that it defined what
-		is then used as drive content. It consists of a provider
-		name, and a parameter string for the provider.
+		The part after the "=" defines what is then used as drive 
+		content. It consists of a provider name, and a parameter 
+		string for the provider.
 		A provider can be "fs" for the local file system,
 		"tcp" for a TCP/IP connection, or "ftp" or "http" for
 		their respective protocols. Here are examples and 
 		descriptions of their parameters:
 
-		fs=<directory-path>
-			assigns a local directory to a drive
-		tcp=<hostname>
+		fs:<directory-path>
+			assigns a local directory or disk image to a drive.
+			This is the default, so "fs:" can be left out
+		tcp:<hostname>
 			assigns a host name to a drive, any OPEN
 			then opens the port given as OPEN file name
-		ftp=<hostname>[/<path>]
-		http=<hostname>[/<path>]
+		ftp:<hostname>[/<path>]
+		http:<hostname>[/<path>]
 			assigns an FTP or HTTP path to the drive.
 			Only FTP supports reading a directory though.
+
+		For example:
+
+			-A0:=fs:/home/user/8bitdir
+			-A1:=/home/user/8bitdir/somegame.d64
+			-A2:=ftp:ftp.zimmers.net/pub/cbm
+
+		Use "-A0:=" to un-assign a drive.
 
 	-R<directory>
 		Set the run directory, that is used as base for relative
@@ -137,7 +146,7 @@ The server can then be configured with some command line options:
 Please note that you can use the X and A commands also on the command channel, from the
 Commodore machine side.
 
-	OPEN15,8,15,"A9:fs=foodir"
+	OPEN15,8,15,"A9:=fs:foodir"
 
 	or
 

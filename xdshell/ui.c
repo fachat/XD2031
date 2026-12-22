@@ -323,21 +323,6 @@ bool ui_confirm(const char *question) {
 	return key == 'y' || key == 'Y';
 }
 
-int ui_ask_drive(const char *question) {
-
-	for (;;) {
-		ui_message(UI_WARN, "%s (0-9)", question);
-		int key = ui_getkey();
-		if (key >= '0' && key <= '9') {
-			return key - '0';
-		}
-		// a space is ok, as in "a 0"
-		if (key != UI_KEY_REFRESH && key != ' ') {
-			return -1;
-		}
-	}
-}
-
 static bool is_continuation(char c) {
 	return MB_CUR_MAX > 1 && ((unsigned char)c & 0xc0) == 0x80;
 }

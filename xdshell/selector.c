@@ -122,14 +122,14 @@ static void draw_list(void *data, int y, int height) {
 char *select_from_list(const char *title, const loclist_t *list) {
 
 	listview_t v = { list, 0, 0, true };
-	screen_t scr = { title, "Up/Down,Return select  0-9 select directly  Esc back", draw_list, &v, NULL };
+	screen_t scr = { title, "Up/Down,Return select  0-9 select directly  Left,Esc back", draw_list, &v, NULL };
 	int sel = -1;
 
 	ui_push(&scr);
 	for (;;) {
 		int key = ui_getkey();
 
-		if (key == UI_KEY_ESC || key == 'q') {
+		if (key == UI_KEY_ESC || key == KEY_LEFT || key == 'q') {
 			break;
 		}
 		if (ui_list_key(key, &v.pos, list->num)) {
@@ -153,13 +153,13 @@ void edit_favorites(settings_t *s) {
 
 	loclist_t *list = &s->favorites;
 	listview_t v = { list, 0, 0, true };
-	screen_t scr = { " Favorites", "Up/Down move  d delete  n new  Esc back", draw_list, &v, NULL };
+	screen_t scr = { " Favorites", "Up/Down move  d delete  n new  Left,Esc back", draw_list, &v, NULL };
 
 	ui_push(&scr);
 	for (;;) {
 		int key = ui_getkey();
 
-		if (key == UI_KEY_ESC || key == 'q') {
+		if (key == UI_KEY_ESC || key == KEY_LEFT || key == 'q') {
 			break;
 		}
 		if (ui_list_key(key, &v.pos, list->num)) {

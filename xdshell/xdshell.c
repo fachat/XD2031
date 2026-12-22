@@ -45,6 +45,9 @@ static settings_t settings;
 static char *drive_errors[NUM_DRIVES];
 static bool drive_active[NUM_DRIVES];
 
+static int selected = 0;		// drive that is used by the commands
+static int first_drive = 0;		// first one shown, if there is not enough room
+
 static bool restart_needed = false;	// options have changed
 static bool restart_pending = false;	// start again when the server has ended
 static bool stop_requested = false;	// by the user
@@ -165,10 +168,7 @@ static void assign_location(int drive, const char *loc) {
 
 static void assign_drive(void) {
 
-	int drive = ui_ask_drive("Assign drive");
-	if (drive < 0) {
-		return;
-	}
+	int drive = selected;
 	char title[40];
 	snprintf(title, sizeof(title), " Assign drive %d", drive);
 
@@ -194,13 +194,6 @@ static void unassign(int drive) {
 	set_str(&drive_errors[drive], "");
 	ui_message(UI_OK, "Drive %d is not assigned anymore", drive);
 	save_settings(&settings);
-}
-
-static void unassign_drive(void) {
-	int drive = ui_ask_drive("Un-assign drive");
-	if (drive >= 0) {
-		unassign(drive);
-	}
 }
 
 // ----------------------------------------------------------------------------
@@ -482,9 +475,12 @@ static void console(void) {
 		console_assign(par);
 	} else
 	if (is_command(cmd, "xcmd", "X", &par)) {
-		// The server only sends them when the device is reset, and does not copy
-		// the command when it is read from the console
-		ui_message(UI_WARN, "X-commands need a restart of the server. Please use the options (o)");
+		if (server_state() == SRV_RUNNING) {
+			server_command(cmd);
+			ui_message(UI_WARN, "Will be sent at the next reset of the device. Use the options (o) to keep it");
+		} else {
+			ui_message(UI_WARN, "The server is not running. Please use the options (o)");
+		}
 	} else
 	if (server_state() != SRV_RUNNING) {
 		ui_message(UI_ERROR, "The server is not running");
@@ -510,7 +506,7 @@ static void console(void) {
 // ----------------------------------------------------------------------------
 // main screen
 
-#define	MAIN_KEYS(s)	"a assign  u unassign  f favorites  o options  s " s "  : command  l log  q quit"
+#define	MAIN_KEYS(s)	"0-9 drive  a assign  u unassign  f favs  o opts  s " s "  : cmd  l log  q quit"
 
 static void draw_main(void *data, int y, int height);
 
@@ -556,19 +552,23 @@ static void draw_main(void *data, int y, int height) {
 	free(line);
 	y++;
 
-	for (int i = 0; i < NUM_DRIVES && y < end; i++, y++) {
+	int rows = end - y < NUM_DRIVES ? end - y : NUM_DRIVES;
+	ui_list_scroll(selected, &first_drive, NUM_DRIVES, rows);
+
+	for (int i = first_drive; i < NUM_DRIVES && y < end; i++, y++) {
+		bool sel = (i == selected);
 		const char *loc = settings.drives[i];
 		bool err = drive_errors[i] && drive_errors[i][0];
 
 		snprintf(buf, sizeof(buf), " %d:", i);
-		ui_text(y, 0, 4, buf, drive_active[i] ? UI_OK : UI_NORMAL, false, false);
+		ui_text(y, 0, 4, buf, drive_active[i] ? UI_OK : UI_NORMAL, sel, false);
 
 		if (loc == NULL) {
-			ui_text(y, 4, COLS - 4, "-", UI_DIM, false, false);
+			ui_text(y, 4, COLS - 4, "-", UI_DIM, sel, false);
 		} else {
 			int width = err ? (COLS - 4) / 2 : COLS - 4;
 			int color = err ? UI_ERROR : (drive_active[i] ? UI_NORMAL : UI_DIM);
-			ui_text(y, 4, width, location_text(loc), color, false, true);
+			ui_text(y, 4, width, location_text(loc), color, sel, true);
 			if (err) {
 				ui_text(y, 5 + width, COLS - 5 - width, drive_errors[i], UI_ERROR, false, false);
 			}
@@ -591,12 +591,22 @@ static void main_loop(void) {
 	ui_push(&main_screen);
 
 	while (!ui_quit()) {
-		switch (ui_getkey()) {
+
+		int key = ui_getkey();
+
+		if (ui_list_key(key, &selected, NUM_DRIVES)) {
+			continue;
+		}
+		if (key >= '0' && key <= '9') {
+			selected = key - '0';
+			continue;
+		}
+		switch (key) {
 		case 'a':
 			assign_drive();
 			break;
 		case 'u':
-			unassign_drive();
+			unassign(selected);
 			break;
 		case 'f':
 			edit_favorites(&settings);

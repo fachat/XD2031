@@ -82,9 +82,6 @@ void ui_text(int y, int x, int width, const char *text, int color, bool reverse,
 // Ask a yes/no question
 bool ui_confirm(const char *question);
 
-// Ask for a drive number, returns -1 if aborted
-int ui_ask_drive(const char *question);
-
 // Edit a line of text. Returns a new string, or NULL if aborted
 char *ui_edit(const char *prompt, const char *value);
 

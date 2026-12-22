@@ -22,8 +22,8 @@
 /**
  manages the -X command line options, which are sent to the device on
  start and when the device resets.
- Note that the registry does not copy the options, just stores the pointers
- into the argv[] array.
+ Note that the registry copies the options, as they may come from a buffer that is
+ reused, when they are read from the config file or the console.
 */
 
 #include "mem.h"
@@ -76,7 +76,7 @@ void xcmd_register(const char *option) {
 		optsarray = mem_realloc_n(capacity, &mem_type, optsarray);
 	}
 
-	optsarray[length] = option;
+	optsarray[length] = mem_alloc_str2(option, "xcmd option");
 
 	length ++;
 }
