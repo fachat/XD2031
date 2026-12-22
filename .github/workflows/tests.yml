@@ -1,0 +1,62 @@
+# Builds everything and runs all tests for each push and pull request.
+#
+# The same can be done locally with
+#	make tests			# all tests
+#	make clean; make SAN=1 tests	# with address and undefined behaviour sanitizers
+
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: all tests
+            san: ""
+          - name: all tests with sanitizers
+            san: "SAN=1"
+    env:
+      # memory that is still allocated when the server ends is not an error
+      ASAN_OPTIONS: detect_leaks=0
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc make bsdextrautils libcurl4-openssl-dev libncurses-dev
+      - name: Build and test
+        run: make ${{ matrix.san }} tests
+
+  firmware:
+    name: firmware for ${{ matrix.device }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # nano488e is not included, as its ATmega4809 is not supported by the 
+        # avr-gcc 7.3 and avr-libc 2.0 packages of Ubuntu
+        device: [xs1541, petSD, petSD2, nano488]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make gcc-avr avr-libc
+      - name: Build
+        run: make -C firmware DEVICE=${{ matrix.device }}
+      - name: Size
+        run: find firmware -name "*.elf" -exec avr-size {} +
