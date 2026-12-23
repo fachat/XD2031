@@ -319,6 +319,15 @@ static char *resolve_path(const char *path) {
 	return result;
 }
 
+const char *check_location(const char *loc) {
+
+	if (strncmp(loc, "fs:/", 4) || access(loc + 3, R_OK) == 0) {
+		return NULL;
+	}
+	// ENOTDIR: there is a file in the path, so this should be a path in a ZIP file or disk image
+	return errno == ENOTDIR ? NULL : strerror(errno);
+}
+
 bool same_location(const char *loc1, const char *loc2) {
 
 	if (strncmp(loc1, "fs:/", 4) || strncmp(loc2, "fs:/", 4)) {

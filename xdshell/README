@@ -111,6 +111,22 @@ Commodore side. xdshell reads the drives from the server when it has been starte
 	R, I	same for all remaining drives. Esc is the same as I
 
 
+DRIVES THAT ARE NOT AVAILABLE
+-----------------------------
+
+If a drive can not be used it is shown in red, together with the reason. For example, a directory or disk 
+image has been removed or is on a disk that is not mounted. It stays in the settings, so it can be used again
+later. This is checked
+
+- when xdshell is started, and when the server has been stopped. Without the server only local files and 
+  directories are checked, but not other hosts, or a path in a ZIP file or disk image.
+- when the server has been started. This checks all drives.
+- with "r". This also tries to assign the drives again that did not work before.
+
+A drive that is not available at the start is not assigned in the server. This is also the case for drive 0, so 
+the server does not use the current directory instead.
+
+
 NOTES
 -----
 

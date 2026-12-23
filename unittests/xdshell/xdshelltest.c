@@ -196,6 +196,10 @@ static void test_locations() {
 	mu_assert_err("root", same_location("fs:/", "fs:/"));
 	mu_assert_err("not the root", !same_location("fs:/", a));
 	mu_assert_err("ftp", same_location("ftp:a/b", "ftp:a/b"));
+	mu_assert_err("exists", check_location("fs:/") == NULL);
+	mu_assert_err("missing", check_location("fs:/does/not/exist") != NULL);
+	mu_assert_err("path in a file", check_location("fs:/etc/passwd/sub") == NULL);
+	mu_assert_err("not local", check_location("ftp:does/not/exist") == NULL);
 	mu_assert_err("remote", is_remote("ftps:a") && is_remote("SFTP://a/b") && is_remote("https:a"));
 	mu_assert_err("not remote", !is_remote("fs:/ftp:") && !is_remote("tcp:a") && !is_remote("ftpx:a"));
 	mu_assert_err("other provider", !same_location("ftp:a/b", "http:a/b"));

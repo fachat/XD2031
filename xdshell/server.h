@@ -68,6 +68,10 @@ bool server_assign(int drive, const char *loc);
 bool server_get_drives(char *locs[NUM_DRIVES]);
 
 // Check if two locations are the same, even if written in a different way
+// Check if a local location exists, without using the server. Returns the reason if it can not be used, or 
+// NULL if it is ok. Locations on other hosts, and paths within a ZIP file or disk image are not checked.
+const char *check_location(const char *loc);
+
 bool same_location(const char *loc1, const char *loc2);
 
 // Text for the last problem

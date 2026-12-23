@@ -94,13 +94,37 @@ static void restart_server(void) {
 }
 
 /*
+ * Check if the local files and directories still exist. This does not need the server, so it is used 
+ * for the drives that are not assigned there. Returns the number of drives with an error.
+ */
+static int check_drives(void) {
+
+	int errors = 0;
+
+	for (int i = 0; i < NUM_DRIVES; i++) {
+		const char *err = settings.drives[i] ? check_location(settings.drives[i]) : NULL;
+		set_str(&drive_errors[i], err ? err : "");
+		if (err) {
+			errors++;
+		}
+	}
+	return errors;
+}
+
+/*
  * tell the server about a drive, and remember the result
  */
 static bool activate_drive(int drive, const char *loc) {
 
 	bool ok = server_assign(drive, loc);
 
-	set_str(&drive_errors[drive], ok ? "" : server_error());
+	if (ok) {
+		set_str(&drive_errors[drive], "");
+	} else {
+		// "No such file or directory" is better than "62,FILE NOT FOUND"
+		const char *err = loc ? check_location(loc) : NULL;
+		set_str(&drive_errors[drive], err ? err : server_error());
+	}
 	drive_active[drive] = ok && loc != NULL;
 	return ok;
 }
@@ -134,6 +158,7 @@ static void sync_drives(bool startup) {
 	char *locs[NUM_DRIVES];
 	bool save = false;
 	int errors = 0;
+	int missing = 0;
 	int num_conflicts = 0;
 
 	bool listed = server_get_drives(locs);
@@ -159,7 +184,12 @@ static void sync_drives(bool startup) {
 		} else
 		if (mine && loc) {
 			if (same_location(mine, loc)) {
-				set_str(&drive_errors[i], "");
+				// may have been removed in the meantime. The server does not notice this
+				const char *err = check_location(loc);
+				set_str(&drive_errors[i], err ? err : "");
+				if (err) {
+					missing++;
+				}
 				drive_active[i] = true;
 			} else {
 				conflicts[i] = xstrdup(loc);
@@ -193,6 +223,11 @@ static void sync_drives(bool startup) {
 			} else
 			if (!activate_drive(i, mine)) {
 				errors++;
+				if (startup && i == 0 && mine) {
+					// Do not leave the default there. Otherwise files would be 
+					// written into a directory the user does not expect
+					server_assign(i, NULL);
+				}
 			}
 		}
 		if (conflicts[i]) {
@@ -202,6 +237,9 @@ static void sync_drives(bool startup) {
 	}
 	if (errors) {
 		ui_message(UI_ERROR, "%d drive(s) could not be assigned", errors);
+	} else
+	if (missing) {
+		ui_message(UI_ERROR, "%d drive(s) not available anymore", missing);
 	} else
 	if (!startup && num_conflicts == 0) {
 		ui_message(UI_OK, "The drives are up to date");
@@ -325,8 +363,8 @@ static bool idle(void) {
 		sync_drives(true);
 	}
 	if (ev & SRV_EV_EXIT) {
+		check_drives();
 		for (int i = 0; i < NUM_DRIVES; i++) {
-			set_str(&drive_errors[i], "");
 			drive_active[i] = false;
 			free(conflicts[i]);
 			conflicts[i] = NULL;
@@ -359,6 +397,8 @@ static void assign_location(int drive, const char *loc) {
 		drive_active[drive] = true;
 		ui_message(UI_OK, "Drive %d is now %s", drive, location_text(loc));
 	} else {
+		const char *err = check_location(loc);
+		set_str(&drive_errors[drive], err ? err : "");
 		ui_message(UI_NORMAL, "Drive %d will be assigned when the server runs", drive);
 	}
 	set_str(&settings.drives[drive], loc);
@@ -993,6 +1033,10 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 
+	int missing = check_drives();
+	if (missing) {
+		ui_message(UI_ERROR, "%d drive(s) not available", missing);
+	}
 	if (autostart) {
 		start_server();
 	}
