@@ -35,8 +35,12 @@
 
 // TODO: this is ... awkward
 extern provider_t http_provider;
+extern provider_t https_provider;
 extern provider_t ftp_provider;
+extern provider_t ftps_provider;
+extern provider_t sftp_provider;
 extern provider_t di_provider;
+extern provider_t zip_provider;
 extern provider_t fs_provider;
 extern provider_t tcp_provider;
 
@@ -80,6 +84,11 @@ int provider_register(provider_t *provider) {
 	reg_append(&providers, p);
 
 	return 0;
+}
+
+bool provider_is_remote(const provider_t *prov) {
+	return prov == &ftp_provider || prov == &ftps_provider || prov == &sftp_provider
+		|| prov == &http_provider || prov == &https_provider;
 }
 
 provider_t *provider_find(const char *name) {
@@ -202,6 +211,16 @@ int provider_assign(int drive, drive_and_name_t *to_addr, charset_t cset, int fr
 	return err;
 }
 
+char *provider_location(endpoint_t *ep) {
+
+	char *loc = (ep->ptype->location != NULL) ? ep->ptype->location(ep) : NULL;
+
+	if (loc == NULL) {
+		mem_append_str2(&loc, ep->ptype->name, ":");
+	}
+	return loc;
+}
+
 void provider_cleanup(endpoint_t *ep) {
 	if (ep != NULL && ep->is_temporary && !ep->is_assigned) {
 		if (reg_size(&ep->files) > 0) {
@@ -243,15 +262,26 @@ void provider_init() {
         ftp_provider.init();
 	provider_register(&ftp_provider);
 
+        ftps_provider.init();
+	provider_register(&ftps_provider);
+
+        sftp_provider.init();
+	provider_register(&sftp_provider);
+
         http_provider.init();
 	provider_register(&http_provider);
+
+        https_provider.init();
+	provider_register(&https_provider);
 
 #ifndef _WIN32
         tcp_provider.init();
 	provider_register(&tcp_provider);
 #endif
 
-	// registers itself
+	// These register themselves. They are freed in the reverse order, and a disk image can
+	// be in a ZIP file, so di must be the last one
+        zip_provider.init();
         di_provider.init();
 }
 

@@ -62,6 +62,7 @@ typedef enum {
 	CBM_ERROR_RECORD_NOT_PRESENT = 50,	// also when REL file rec lengths not match
 	CBM_ERROR_OVERFLOW_IN_RECORD = 51,
 	CBM_ERROR_TOO_LARGE = 52,
+	CBM_ERROR_INSECURE = 54,	// new when a network connection can not be encrypted
 
 	CBM_ERROR_DIR_NOT_SUPPORTED = 55,	// new when path traversing
 	CBM_ERROR_DIR_NOT_FOUND = 56,	// new when path traversing

@@ -301,7 +301,8 @@ static handler_t typed_handler = {
 
 	// -------------------------
 
-	typed_dump
+	typed_dump,
+	NULL		// location
 };
 
 

@@ -36,7 +36,7 @@ jobs:
       - name: Install packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc make bsdextrautils libcurl4-openssl-dev libncurses-dev
+          sudo apt-get install -y gcc make bsdextrautils libcurl4-openssl-dev libncurses-dev zlib1g-dev
       - name: Build and test
         run: make ${{ matrix.san }} tests
 

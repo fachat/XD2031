@@ -57,6 +57,7 @@ sockserv:
 tests: pcserver testrunner sockserv
 	@rc=0; for d in unittests servertests fwtests; do $(MAKE) -C $$d tests || rc=1; done; exit $$rc
 
+rebuildserver: clean pcserver xdshell cmds
 	
 sample/webcat: doc/webcat.lst
 	petcat -l 0401 -w4 doc/webcat.lst > sample/webcat

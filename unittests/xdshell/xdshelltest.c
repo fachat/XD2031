@@ -75,10 +75,13 @@ static void test_save_load() {
 
 	mu_assert_err("file does not exist", settings_load(&s, file) == 0);
 	mu_assert_err_str_eq("default device", s.device, "auto");
+	mu_assert_err("default: check certificates", s.verify_cert);
 
 	set_str(&s.device, "/dev/ttyUSB0");
 	set_str(&s.xcmds, "iec:U=9 ieee:U=8");
+	set_str(&s.iec_unit, "9");
 	s.verbose = true;
+	s.verify_cert = false;
 	set_str(&s.drives[0], "fs:/a = b, c#");
 	set_str(&s.drives[9], "ftp:host/path");
 	loclist_add(&s.favorites, "fs:/fav 1");
@@ -92,7 +95,10 @@ static void test_save_load() {
 	mu_assert_err("load", settings_load(&s, file) == 0);
 	mu_assert_err_str_eq("device", s.device, "/dev/ttyUSB0");
 	mu_assert_err_str_eq("xcmds", s.xcmds, "iec:U=9 ieee:U=8");
+	mu_assert_err_str_eq("IEC unit", s.iec_unit, "9");
+	mu_assert_err_str_eq("IEEE488 unit", s.ieee_unit, "");
 	mu_assert_err("verbose", s.verbose);
+	mu_assert_err("certificates", !s.verify_cert);
 	mu_assert_err_str_eq("drive 0", s.drives[0] ? s.drives[0] : "", "fs:/a = b, c#");
 	mu_assert_err("drive 1", s.drives[1] == NULL);
 	mu_assert_err_str_eq("drive 9", s.drives[9] ? s.drives[9] : "", "ftp:host/path");
@@ -147,6 +153,9 @@ static void run_server(bool limited) {
 		mu_assert_err("running", server_state() == SRV_RUNNING);
 
 		// all without a pause between them
+		char *locs[NUM_DRIVES];
+		mu_assert_err("no list before", server_get_drives(locs) && locs[0] && !locs[1]);
+		free(locs[0]);
 		for (int i = 0; i < 10; i++) {
 			mu_assert_err("assign", server_assign(i, good));
 		}
@@ -154,6 +163,12 @@ static void run_server(bool limited) {
 		mu_assert_err("missing directory", !server_assign(1, bad));
 		mu_assert_err("outside", server_assign(1, outside) == !limited);
 		mu_assert_err("un-assign", server_assign(1, NULL));
+
+		mu_assert_err("list", server_get_drives(locs));
+		for (int i = 0; i < NUM_DRIVES; i++) {
+			mu_assert_err("location", (i == 1) ? locs[i] == NULL : locs[i] && same_location(locs[i], good));
+			free(locs[i]);
+		}
 
 		server_stop();
 		mu_assert_err("exit", wait_event(SRV_EV_EXIT));
@@ -167,6 +182,27 @@ static void run_server(bool limited) {
 	free(bad);
 	free(good);
 	settings_free(&s);
+}
+
+static void test_locations() {
+
+	char *a = xasprintf("fs:%s/root/x.zip/sub", dir);
+	char *b = xasprintf("fs:%s/outside/..//root/x.zip/sub", dir);
+	char *c = xasprintf("fs:%s/root/x.zip", dir);
+
+	mu_assert_err("same", same_location(a, a));
+	mu_assert_err("different path", same_location(a, b));
+	mu_assert_err("not same", !same_location(a, c));
+	mu_assert_err("root", same_location("fs:/", "fs:/"));
+	mu_assert_err("not the root", !same_location("fs:/", a));
+	mu_assert_err("ftp", same_location("ftp:a/b", "ftp:a/b"));
+	mu_assert_err("remote", is_remote("ftps:a") && is_remote("SFTP://a/b") && is_remote("https:a"));
+	mu_assert_err("not remote", !is_remote("fs:/ftp:") && !is_remote("tcp:a") && !is_remote("ftpx:a"));
+	mu_assert_err("other provider", !same_location("ftp:a/b", "http:a/b"));
+	mu_assert_err("other type", !same_location("ftp:a/b", a));
+	free(a);
+	free(b);
+	free(c);
 }
 
 static void test_server() {
@@ -217,6 +253,7 @@ int main(int argc, const char *argv[]) {
 	mu_init(argc, argv);
 	mu_add("lists", test_lists);
 	mu_add("save_load", test_save_load);
+	mu_add("locations", test_locations);
 	mu_add("server", test_server);
 	mu_add("server_limited", test_server_limited);
 	mu_add("server_missing", test_server_missing);

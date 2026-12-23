@@ -198,7 +198,7 @@ int read_packet(int fd, char *outbuf, int buflen) {
                   // did we already receive the full packet?
                   // yes, then execute
                   //printf("dispatch @rdp=%d [%02x %02x ... ]\n", rdp, buf[rdp], buf[rdp+1]);
-		  memcpy(outbuf, buf+rdp, plen);
+		  memcpy(outbuf, buf+rdp, (plen < buflen) ? plen : buflen);
                   rdp +=plen;
 		  return plen;
                 } else {

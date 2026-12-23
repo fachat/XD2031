@@ -38,7 +38,7 @@
 // put/save command code
 
 
-static int cmd_put_int(int sockfd, int type, int argc, const char *argv[]) {
+static int cmd_put_int(int sockfd, int argc, const char *argv[]) {
 
 	// TODO: unify with get
         int force = 0;
@@ -88,8 +88,8 @@ endopts:
 	nameinfo_init(&ninfo);
 
         // note that parse_filename parses in-place, nameinfo then points to name buffer
-        strncpy((char*)name, trgname, BUFLEN);
-        name[BUFLEN] = 0;
+        strncpy((char*)name, trgname, BUFLEN-1);
+        name[BUFLEN-1] = 0;
 
         parse_filename(name, strlen((const char*)name), BUFLEN, &ninfo, PARSEHINT_LOAD);
 
@@ -170,7 +170,7 @@ endopts:
 }
 
 int cmd_put(int sockfd, int argc, const char *argv[]) {
-	return cmd_put_int(sockfd, 0, argc, argv);
+	return cmd_put_int(sockfd, argc, argv);
 }
 
 

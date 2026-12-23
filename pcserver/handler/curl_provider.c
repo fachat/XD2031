@@ -37,6 +37,10 @@
 #include "os.h"
 
 #include <curl/curl.h>
+#ifndef _WIN32
+#include <pwd.h>
+#include <unistd.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -59,7 +63,10 @@
 #define	MAX_SESSIONS	10
 
 extern provider_t ftp_provider;
+extern provider_t ftps_provider;
+extern provider_t sftp_provider;
 extern provider_t http_provider;
+extern provider_t https_provider;
 
 static handler_t curl_file_handler;
 
@@ -74,9 +81,9 @@ void curl_pfree(endpoint_t *ep);
 typedef enum {
 	PROTO_FTP,
 	PROTO_FTPS,
+	PROTO_SFTP,
 	PROTO_HTTP,
-	PROTO_HTTPS,
-	PROTO_TELNET
+	PROTO_HTTPS
 } proto_t;
 
 struct curl_endpoint_t;
@@ -101,6 +108,7 @@ struct curl_file_s {
 	int	bufrp;			// buffer read pointer
 	// directory read state
 	int	read_state;		// data for read_converter / read_file
+	int	dir_eof;		// no more data for the directory
 };
 
 
@@ -129,6 +137,7 @@ static void file_init(const type_t *t, void *obj) {
 
 	fp->read_converter = NULL;
 	fp->read_state = 0;
+	fp->dir_eof = 0;
 
 	fp->path = NULL;
 }
@@ -150,6 +159,7 @@ typedef struct curl_endpoint_t {
 	endpoint_t 		base;
 	// payload
 	proto_t			protocol;	// type of provider
+	bool			explicit_tls;	// FTPS: starts unencrypted, then switches to encryption
 	char			error_buffer[CURL_ERROR_SIZE];
 	char			*name_buffer;
 	char			*host_buffer;
@@ -169,6 +179,8 @@ static void endpoint_init(const type_t *t, void *obj) {
         fsep->base.is_temporary = 0;
         fsep->base.is_assigned = 0;
 
+	fsep->protocol = PROTO_FTP;
+	fsep->explicit_tls = false;
 	fsep->error_buffer[0] = 0;
 	fsep->name_buffer = NULL;
 	fsep->path_buffer = NULL;
@@ -227,6 +239,11 @@ static void curl_free_ep(registry_t *reg, void *en) {
 }
 
 static void curl_end() {
+	// is called twice as well
+	if (!curl_init_done) {
+		return;
+	}
+	curl_init_done = 0;
 	reg_free(&endpoints, curl_free_ep);
 }
 
@@ -281,14 +298,211 @@ static curl_endpoint_t *new_endpoint(const char *path, charset_t cset) {
 //-----------------------------------------------------
 // protocol specific endpoint handling
 
-static endpoint_t *ftp_temp(char **name, charset_t cset, int priv) {
+static bool is_http(const curl_endpoint_t *cep) {
+	return cep->protocol == PROTO_HTTP || cep->protocol == PROTO_HTTPS;
+}
 
-	(void) priv;
+#define	TLS_TIMEOUT	5l	// seconds to wait for the connection when checking the encryption
+#define	LOGIN_TIMEOUT	12l	// same, including the login
+
+static bool verify_cert = true;
+
+void curl_set_verify(bool verify) {
+	verify_cert = verify;
+}
+
+/*
+ * SFTP: the host must be in the known_hosts file. The login uses the keys of the user or the 
+ * ssh agent, or a password if there is one in the URL.
+ */
+static void set_ssh_options(CURL *session, const curl_endpoint_t *cep) {
+
+	const char *home = os_get_home_dir();
+
+	if (verify_cert) {
+		// curl accepts all hosts if this is not set. It is ok if the file does not exist
+		char *name = NULL;
+		mem_append_str2(&name, home, "/.ssh/known_hosts");
+		curl_easy_setopt(session, CURLOPT_SSH_KNOWNHOSTS, name);
+		mem_free(name);
+	}
+
+#ifndef _WIN32
+	if (strchr(cep->host_buffer, '@') == NULL) {
+		// same as the ssh command
+		struct passwd *pw = getpwuid(getuid());
+		if (pw != NULL) {
+			curl_easy_setopt(session, CURLOPT_USERNAME, pw->pw_name);
+		}
+	}
+#endif
+
+	// libssh finds the keys itself, but with libssh2 curl only tries very old types
+	const char *lib = curl_version_info(CURLVERSION_NOW)->libssh_version;
+	if (lib != NULL && !strncmp(lib, "libssh2", 7)) {
+		static const char *keys[] = { "id_ed25519", "id_ecdsa", "id_rsa", NULL };
+		bool found = false;
+		for (int i = 0; keys[i] && !found; i++) {
+			char *name = NULL;
+			mem_append_str5(&name, home, "/.ssh/", keys[i], NULL, NULL);
+			if (access(name, R_OK) == 0) {
+				curl_easy_setopt(session, CURLOPT_SSH_PRIVATE_KEYFILE, name);
+				found = true;
+			}
+			mem_free(name);
+		}
+	}
+}
+
+// options that are needed for each connection
+static void set_security(CURL *session, const curl_endpoint_t *cep) {
+
+	if (cep->explicit_tls) {
+		// Also for the data connection. Fails before the login if not possible
+		curl_easy_setopt(session, CURLOPT_USE_SSL, (long) CURLUSESSL_ALL);
+	}
+	if (!verify_cert) {
+		// depending on the ssh library this is also used for SFTP
+		curl_easy_setopt(session, CURLOPT_SSL_VERIFYPEER, 0l);
+		curl_easy_setopt(session, CURLOPT_SSL_VERIFYHOST, 0l);
+	}
+	if (cep->protocol == PROTO_SFTP) {
+		set_ssh_options(session, cep);
+	}
+	if (is_http(cep)) {
+		curl_easy_setopt(session, CURLOPT_FOLLOWLOCATION, 1l);
+		// a redirect must not remove the encryption
+#if LIBCURL_VERSION_NUM >= 0x075500
+		curl_easy_setopt(session, CURLOPT_REDIR_PROTOCOLS_STR, 
+			(cep->protocol == PROTO_HTTPS) ? "https" : "http,https");
+#else
+		curl_easy_setopt(session, CURLOPT_REDIR_PROTOCOLS, 
+			(cep->protocol == PROTO_HTTPS) ? CURLPROTO_HTTPS : (CURLPROTO_HTTP | CURLPROTO_HTTPS));
+#endif
+	}
+}
+
+static int curl_to_error(CURLcode cc) {
+	switch (cc) {
+	case CURLE_OK:
+		return CBM_ERROR_OK;
+	case CURLE_USE_SSL_FAILED:
+	case CURLE_SSL_CONNECT_ERROR:
+	case CURLE_PEER_FAILED_VERIFICATION:
+	case CURLE_SSL_CERTPROBLEM:
+	case CURLE_SSL_CIPHER:
+	case CURLE_SSL_CACERT_BADFILE:
+	case CURLE_SSL_ISSUER_ERROR:
+		return CBM_ERROR_INSECURE;
+	case CURLE_UNSUPPORTED_PROTOCOL:
+		// a redirect to an unencrypted address, or curl has been compiled without it
+		return CBM_ERROR_INSECURE;
+	case CURLE_LOGIN_DENIED:
+	case CURLE_REMOTE_ACCESS_DENIED:
+		return CBM_ERROR_NO_PERMISSION;
+	default:
+		return CBM_ERROR_DRIVE_NOT_READY;
+	}
+}
+
+// connect (and login) to the host of the endpoint, but do not transfer anything
+static CURLcode try_connect(curl_endpoint_t *cep, const char *proto) {
+
+	CURLcode cc = CURLE_FAILED_INIT;
+	CURL *session = curl_easy_init();
+
+	cep->error_buffer[0] = 0;
+	if (session != NULL) {
+		char *url = NULL;
+		mem_append_str5(&url, proto, "://", cep->host_buffer, "/", NULL);
+
+		curl_easy_setopt(session, CURLOPT_URL, url);
+		curl_easy_setopt(session, CURLOPT_CONNECT_ONLY, 1l);
+		curl_easy_setopt(session, CURLOPT_NOSIGNAL, 1l);
+		curl_easy_setopt(session, CURLOPT_CONNECTTIMEOUT, TLS_TIMEOUT);
+		curl_easy_setopt(session, CURLOPT_TIMEOUT, LOGIN_TIMEOUT);
+		curl_easy_setopt(session, CURLOPT_ERRORBUFFER, cep->error_buffer);
+		set_security(session, cep);
+
+		cc = curl_easy_perform(session);
+
+		curl_easy_cleanup(session);
+		mem_free(url);
+	}
+	return cc;
+}
+
+static bool has_port(const char *host) {
+	const char *p = strrchr(host, '@');
+	p = p ? p + 1 : host;
+	if (*p == '[' && strchr(p, ']')) {
+		// IPv6 address
+		p = strchr(p, ']');
+	}
+	return strchr(p, ':') != NULL;
+}
+
+/*
+ * Check that there is an encrypted connection, and find out which kind of FTPS the server uses:
+ *
+ * - implicit: encrypted from the start, on port 990
+ * - explicit: starts as normal FTP on port 21, and then switches to encryption
+ *
+ * There never is a fallback to an unencrypted connection.
+ */
+static int check_security(curl_endpoint_t *cep) {
+
+	CURLcode cc = try_connect(cep, cep->base.ptype->name);
+
+	if (cep->protocol == PROTO_FTPS && cc != CURLE_OK) {
+
+		bool unreachable = (cc == CURLE_COULDNT_CONNECT || cc == CURLE_OPERATION_TIMEDOUT);
+
+		// with a given port it can be of either kind
+		bool other = has_port(cep->host_buffer) && (cc == CURLE_SSL_CONNECT_ERROR 
+				|| cc == CURLE_GOT_NOTHING || cc == CURLE_RECV_ERROR);
+
+		if (unreachable || other) {
+			log_info("No implicit FTPS at %s (%s), trying explicit FTPS\n", 
+					cep->host_buffer, cep->error_buffer);
+			cep->explicit_tls = true;
+			cc = try_connect(cep, "ftp");
+		}
+	}
+
+	int rv = curl_to_error(cc);
+	if (rv == CBM_ERROR_INSECURE) {
+		log_error("No secure connection to %s: %s\n", cep->host_buffer, 
+				cep->error_buffer[0] ? cep->error_buffer : curl_easy_strerror(cc));
+		if (cep->protocol == PROTO_SFTP) {
+			log_error("The host must be in ~/.ssh/known_hosts, connect once with 'ssh' to add it\n");
+		}
+	} else
+	if (rv != CBM_ERROR_OK) {
+		log_error("Can not connect to %s: %s\n", cep->host_buffer, 
+				cep->error_buffer[0] ? cep->error_buffer : curl_easy_strerror(cc));
+	} else
+	if (cep->protocol == PROTO_FTPS) {
+		log_info("Using %s FTPS for %s\n", cep->explicit_tls ? "explicit" : "implicit", cep->host_buffer);
+	}
+	return rv;
+}
+
+static endpoint_t *curl_temp(char **name, charset_t cset, provider_t *prov, proto_t protocol, int *err) {
 
 	log_debug("trying to create temporary drive for '%s'\n", *name);
 
+	// also allow "//" as in an URL
+	while (**name == '/') {
+		(*name)++;
+	}
+
 	// path ends with last '/'
 	char *end = strrchr(*name, '/');
+	if (end != NULL && protocol == PROTO_SFTP && !strcmp(end, "/~")) {
+		// the home directory, does not appear in the directory listing
+		end = NULL;
+	}
 	if (end != NULL) {
 		*end = 0;
 	}
@@ -301,40 +515,43 @@ static endpoint_t *ftp_temp(char **name, charset_t cset, int priv) {
 		*name = end+1;	// filename part
 	}
 
-	// not sure if this is needed...
-	fsep->protocol = PROTO_FTP;
+	fsep->protocol = protocol;
+	fsep->base.ptype = prov;
 
-	fsep->base.ptype = &ftp_provider;
-	
+	if (protocol == PROTO_FTPS || protocol == PROTO_HTTPS || protocol == PROTO_SFTP) {
+		int rv = check_security(fsep);
+		if (rv != CBM_ERROR_OK) {
+			*err = rv;
+			curl_pfree((endpoint_t*) fsep);
+			return NULL;
+		}
+	}
 	return (endpoint_t*) fsep;
 }
 
-static endpoint_t *http_temp(char **name, charset_t cset, int priv) {
-
+static endpoint_t *ftp_temp(char **name, charset_t cset, int priv, int *err) {
 	(void) priv;
+	return curl_temp(name, cset, &ftp_provider, PROTO_FTP, err);
+}
 
-	log_debug("trying to create temporary drive for '%s'\n", *name);
+static endpoint_t *ftps_temp(char **name, charset_t cset, int priv, int *err) {
+	(void) priv;
+	return curl_temp(name, cset, &ftps_provider, PROTO_FTPS, err);
+}
 
-	// path ends with last '/'
-	char *end = strrchr(*name, '/');
-	if (end != NULL) {
-		*end = 0;
-	}
+static endpoint_t *sftp_temp(char **name, charset_t cset, int priv, int *err) {
+	(void) priv;
+	return curl_temp(name, cset, &sftp_provider, PROTO_SFTP, err);
+}
 
-	curl_endpoint_t *fsep = new_endpoint(*name, cset);
+static endpoint_t *http_temp(char **name, charset_t cset, int priv, int *err) {
+	(void) priv;
+	return curl_temp(name, cset, &http_provider, PROTO_HTTP, err);
+}
 
-	if (end == NULL) {
-		*name = (*name)+strlen(*name);
-	} else {
-		*name = end+1;	// filename part
-	}
-
-	// not sure if this is needed...
-	fsep->protocol = PROTO_HTTP;
-
-	fsep->base.ptype = &http_provider;
-	
-	return (endpoint_t*) fsep;
+static endpoint_t *https_temp(char **name, charset_t cset, int priv, int *err) {
+	(void) priv;
+	return curl_temp(name, cset, &https_provider, PROTO_HTTPS, err);
 }
 
 static char* add_parent_path(char *buffer, file_t *file) {
@@ -376,6 +593,10 @@ static int curl_to_endpoint(file_t *file, endpoint_t **outep) {
         curl_endpoint_t *newep = mem_alloc(&endpoint_type);
 
 
+	// ftp or http
+	newep->base.ptype = parentep->base.ptype;
+	newep->protocol = parentep->protocol;
+	newep->explicit_tls = parentep->explicit_tls;
 	newep->host_buffer = mem_alloc_str2(parentep->host_buffer, "curl_dirname_to_endpoint");
 	if (parentep->path_buffer != NULL) {
 		newep->path_buffer = mem_alloc_str2(parentep->path_buffer, "curl_to_endpoint_name");
@@ -485,8 +706,8 @@ static size_t write_cb(char *ptr, size_t size, size_t nmemb, void *user) {
 
 	curl_file_t *fp = (curl_file_t*) user;
 
-	fp->rdbufdatalen = 0;
-
+	// can be called more than once in a single curl_multi_perform(), so add to
+	// the data that is already there
 	long inlen = size * nmemb;
 
 #ifdef DEBUG_CURL
@@ -497,21 +718,22 @@ if (fp->rdbuflen > 0) {
 printf("\n");
 #endif
 
-	if (inlen > fp->rdbuflen) {
-		free(fp->rdbuffer);	// fp->rdbuffer NULL is ok, nothing is done
-		int alloclen = inlen < 8192 ? 8192 : inlen;
-		fp->rdbuffer = malloc(alloclen);
-		if (fp->rdbuffer == NULL) {
-			// malloc failed
-			printf("malloc failed!\n");
+	if (fp->rdbufdatalen + inlen > fp->rdbuflen) {
+		int alloclen = fp->rdbuflen < 8192 ? 8192 : fp->rdbuflen;
+		while (alloclen < fp->rdbufdatalen + inlen) {
+			alloclen *= 2;
+		}
+		char *newbuf = realloc(fp->rdbuffer, alloclen);
+		if (newbuf == NULL) {
+			log_error("Out of memory for %d bytes of data\n", alloclen);
 			return 0;
 		}
+		fp->rdbuffer = newbuf;
 		fp->rdbuflen = alloclen;
 	}
-	memcpy(fp->rdbuffer, ptr, inlen);
+	memcpy(fp->rdbuffer + fp->rdbufdatalen, ptr, inlen);
 	
-	fp->rdbufdatalen = inlen;
-	fp->bufrp = 0;
+	fp->rdbufdatalen += inlen;
 
 	return inlen;
 }
@@ -520,7 +742,12 @@ static CURLMcode pull_data(curl_endpoint_t *cep, curl_file_t *fp, int *eof) {
 	int running_handles = 0;
 	
 	*eof = 0;
-	fp->rdbufdatalen = 0;
+	// move the data that has not been read yet to the beginning of the buffer
+	int rest = fp->rdbufdatalen - fp->bufrp;
+	if (rest > 0) {
+		memmove(fp->rdbuffer, fp->rdbuffer + fp->bufrp, rest);
+	}
+	fp->rdbufdatalen = rest;
 	fp->bufrp = 0;
 
 	CURLMcode rv = CURLM_OK;
@@ -540,6 +767,11 @@ static CURLMcode pull_data(curl_endpoint_t *cep, curl_file_t *fp, int *eof) {
 		// no more data will be available
 		log_debug("pull_data sets EOF (running=0), rv=%d, datalen=%d\n", rv, fp->rdbufdatalen);
 		*eof = READFLAG_EOF;
+	}
+
+	if (running_handles > 0 && fp->rdbufdatalen == rest && rv == CURLM_OK) {
+		// the caller tries again, but do not use all of the CPU in the meantime
+		curl_multi_wait(fp->multi, NULL, 0, 100, NULL);
 	}
 
 	int msgs_in_queue = 0;
@@ -564,33 +796,39 @@ static CURLMcode pull_data(curl_endpoint_t *cep, curl_file_t *fp, int *eof) {
 	return rv;
 }
 
+/*
+ * Give back data from the buffer. The EOF must be sent with the last byte, but it can arrive later than 
+ * the data. So the last byte in the buffer is kept back until it is known if more data is coming. 
+ * Returns zero if the caller has to try again.
+ */
 static int reply_with_data(curl_endpoint_t *cep, curl_file_t *fp, char *retbuf, int len, int *eof) {
 
-	// we already have some data to give back
-	int datalen = fp->rdbufdatalen - fp->bufrp;
+	int avail = fp->rdbufdatalen - fp->bufrp;
+
+	if (avail <= 1 && !fp->read_state) {
+		// keeps the last byte in the buffer
+		CURLMcode rv = pull_data(cep, fp, &(fp->read_state));
+		if (rv != CURLM_OK) {
+			log_error("Error reading file data (%d)\n", rv);
+			fp->read_state = READFLAG_EOF;
+		}
+		avail = fp->rdbufdatalen - fp->bufrp;
+	}
+
+	int datalen = fp->read_state ? avail : avail - 1;
 	if (datalen > len) {
 		// we have more data than requested
 		datalen = len;
 	}
+	if (datalen <= 0) {
+		return 0;
+	}
 	memcpy(retbuf, &(fp->rdbuffer[fp->bufrp]), datalen);
 	fp->bufrp += datalen;
 
-	if (fp->rdbufdatalen <= fp->bufrp) {
-		// reached the end of the buffer
-		CURLMcode rv = CURLM_OK;
-		if (!fp->read_state) {		// set from previous pull_data
-			// try to pull in more, so we see if eof should be sent
-			rv = pull_data(cep, fp, &(fp->read_state));
-			if (rv != CURLM_OK) {
-				log_debug("reply_with_data sets EOF rv=%d, datalen=%d\n", rv, fp->rdbufdatalen);
-				*eof = READFLAG_EOF;
-			}
-		}
-
-		if (fp->read_state && fp->rdbufdatalen <= fp->bufrp) {
-			log_debug("reply with data sets EOF (2)\n");
-			*eof = READFLAG_EOF;
-		}
+	if (fp->read_state && fp->rdbufdatalen <= fp->bufrp) {
+		log_debug("reply with data sets EOF\n");
+		*eof = READFLAG_EOF;
 	}
 	return datalen;
 }
@@ -645,6 +883,55 @@ static int read_file(file_t *file, char *retbuf, int len, int *readflag, charset
 // ----------------------------------------------------------------------------------
 // resolve and directory handling
 
+#define	HTTP_TIMEOUT	10l	// seconds to wait for a reply when looking for a file
+
+static void append_path(char **url, const char *path) {
+	while (path != NULL && *path == '/') {
+		path++;
+	}
+	if (path != NULL && *path) {
+		mem_append_str2(url, "/", path);
+	}
+}
+
+// host and path without additional slashes, starting with prefix
+static char *curl_address(curl_endpoint_t *cep, const char *prefix, const char *path) {
+	char *url = NULL;
+	mem_append_str5(&url, cep->base.ptype->name, prefix, cep->host_buffer, NULL, NULL);
+	append_path(&url, cep->path_buffer);
+	append_path(&url, path);
+	return url;
+}
+
+// replace characters that are not allowed in an URL. File names may contain blanks. Frees url
+static char *encode_url(char *url) {
+
+	char *enc = mem_alloc_c(3 * strlen(url) + 1, "curl_url");
+	char *q = enc;
+	for (const char *p = url; *p; p++) {
+		if (*p <= ' ' || *p >= 127 || strchr("\"<>#", *p)) {
+			q += sprintf(q, "%%%02X", *p & 0xff);
+		} else {
+			*q++ = *p;
+		}
+	}
+	*q = 0;
+	mem_free(url);
+	return enc;
+}
+
+static char *http_url(curl_endpoint_t *cep, const char *path) {
+	return encode_url(curl_address(cep, "://", path));
+}
+
+static char *curl_location(endpoint_t *ep) {
+	return curl_address((curl_endpoint_t*) ep, ":", NULL);
+}
+
+static char *curl_file_location(file_t *fp) {
+	return curl_address((curl_endpoint_t*) fp->endpoint, ":", ((curl_file_t*) fp)->path);
+}
+
 static file_t *curl_root(endpoint_t *ep) {
 
         log_entry("curl_root");
@@ -663,11 +950,152 @@ static int curl_declose(direntry_t *dirent) {
 	return CBM_ERROR_OK;
 }
 
-static int curl_direntry2(file_t *dirfp, direntry_t **outentry, int isdirscan, int *readflag, const char *preview, charset_t cset) {
+/*
+ * HTTP has no directory listing. So when looking for a file, check if there is one with 
+ * exactly this name.
+ */
+static int http_direntry(curl_file_t *fp, direntry_t **outentry, int isdirscan, int *readflag, 
+			const char *preview, charset_t cset) {
 
-	(void) preview;
-	(void) cset;
-	(void) readflag;	// silence warning
+	curl_endpoint_t *cep = (curl_endpoint_t*) fp->file.endpoint;
+	curl_dirent_t *de = NULL;
+
+	int state = fp->read_state++;
+
+	if (isdirscan) {
+		if (state > 1) {
+			return CBM_ERROR_FAULT;
+		}
+		de = mem_alloc(&curl_dirent_type);
+		de->de.parent = (file_t*) fp;
+		if (state == 0) {
+			de->de.mode = FS_DIR_MOD_NAM;
+			de->de.name = (uint8_t*) mem_alloc_str2(cep->host_buffer, "curl_de_diskname");
+		} else {
+			de->de.mode = FS_DIR_MOD_FRE;
+			*readflag = READFLAG_EOF;
+		}
+		*outentry = (direntry_t*) de;
+		return CBM_ERROR_OK;
+	}
+
+	// first part of the path
+	char *name = conv_name_alloc(preview, cset, CHARSET_ASCII);
+	char *p = strchr(name, '/');
+	if (p != NULL) {
+		*p = 0;
+	}
+	if (state > 0 || *name == 0 || strpbrk(name, "*?")) {
+		mem_free(name);
+		return CBM_ERROR_FILE_NOT_FOUND;
+	}
+
+	char *path = NULL;
+	if (fp->path != NULL) {
+		mem_append_str2(&path, fp->path, "/");
+	}
+	mem_append_str2(&path, name, NULL);
+	char *url = http_url(cep, path);
+	mem_free(path);
+
+	long code = 0;
+	CURLcode cc = CURLE_FAILED_INIT;
+	CURL *session = curl_easy_init();
+	if (session != NULL) {
+		curl_easy_setopt(session, CURLOPT_URL, url);
+		curl_easy_setopt(session, CURLOPT_NOBODY, 1l);
+		set_security(session, cep);
+		curl_easy_setopt(session, CURLOPT_CONNECTTIMEOUT, HTTP_TIMEOUT);
+		curl_easy_setopt(session, CURLOPT_TIMEOUT, HTTP_TIMEOUT);
+		curl_easy_setopt(session, CURLOPT_ERRORBUFFER, cep->error_buffer);
+		cep->error_buffer[0] = 0;
+		cc = curl_easy_perform(session);
+		curl_easy_getinfo(session, CURLINFO_RESPONSE_CODE, &code);
+	}
+
+	log_info("HTTP check '%s' -> %ld\n", url, code);
+	mem_free(url);
+
+	int rv = CBM_ERROR_OK;
+	if (cc != CURLE_OK) {
+		log_error("%s\n", cep->error_buffer);
+		rv = curl_to_error(cc);
+	} else
+	if (code == 401 || code == 403) {
+		rv = CBM_ERROR_NO_PERMISSION;
+	} else
+	if (code >= 400 && code != 405 && code != 501) {
+		// some servers do not support this request; then opening the file will show it
+		rv = CBM_ERROR_FILE_NOT_FOUND;
+	}
+
+	if (rv == CBM_ERROR_OK) {
+		curl_off_t size = -1;
+		curl_easy_getinfo(session, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &size);
+
+		de = mem_alloc(&curl_dirent_type);
+		de->de.parent = (file_t*) fp;
+		de->de.name = (uint8_t*) name;
+		de->de.size = (size > 0) ? size : 0;
+		de->de.attr |= extension_to_filetype(name, FS_DIR_TYPE_PRG, FS_DIR_TYPE_SEQ);
+		*outentry = (direntry_t*) de;
+	} else {
+		mem_free(name);
+	}
+	if (session != NULL) {
+		curl_easy_cleanup(session);
+	}
+	return rv;
+}
+
+/*
+ * Get the next file name from a directory listing, mem_alloc'd. It is empty at the end of the
+ * directory. The last names can arrive together with the end of the data.
+ */
+static int next_name(curl_endpoint_t *cep, curl_file_t *fp, char **outname) {
+
+	int alloc = 64;
+	int len = 0;
+	char *name = mem_alloc_c(alloc, "curl_direntry");
+
+	for (;;) {
+		if (fp->bufrp >= fp->rdbufdatalen) {
+			if (fp->dir_eof) {
+				break;
+			}
+			CURLMcode rv = pull_data(cep, fp, &fp->dir_eof);
+			if (rv != CURLM_OK) {
+				log_error("Error retrieving directory data (%d)\n", rv);
+				mem_free(name);
+				return CBM_ERROR_DIR_ERROR;
+			}
+			continue;
+		}
+		char c = fp->rdbuffer[fp->bufrp++];
+		if (c == 10) {
+			name[len] = 0;
+			if (len > 0 && strcmp(name, ".") && strcmp(name, "..")) {
+				break;
+			}
+			len = 0;
+		} else
+		if (c != 13) {
+			if (len + 1 >= alloc) {
+				alloc *= 2;
+				char *n = mem_alloc_c(alloc, "curl_direntry");
+				memcpy(n, name, len);
+				mem_free(name);
+				name = n;
+			}
+			name[len++] = c;
+		}
+	}
+	name[len] = 0;
+	*outname = name;
+	return CBM_ERROR_OK;
+}
+
+static int curl_direntry2(file_t *dirfp, direntry_t **outentry, int isdirscan, int *readflag, const char *preview, charset_t cset) {
 
 	int err = CBM_ERROR_OK;
         *outentry = NULL;	// just in case
@@ -680,24 +1108,21 @@ static int curl_direntry2(file_t *dirfp, direntry_t **outentry, int isdirscan, i
 
 	curl_file_t *fp = (curl_file_t*) dirfp;
 	
+	*readflag = READFLAG_DENTRY;
+
+	if (is_http((curl_endpoint_t*) dirfp->endpoint)) {
+		return http_direntry(fp, outentry, isdirscan, readflag, preview, cset);
+	}
+	
 	if (fp->session == NULL) {
 		err = open_dr(fp, NULL);
 	}
 
         curl_endpoint_t *cep = (curl_endpoint_t*) dirfp->endpoint;
 
-	// read direntry
-	*readflag = READFLAG_DENTRY;
-
 	// create direntry to return
 	curl_dirent_t *de = mem_alloc(&curl_dirent_type);
 	de->de.parent = dirfp;
-
-	int eof = 0;	
-	int l = 0;
-	int len = 64;
-	char name[64];
-	char *namep = name;
 
 	switch(fp->read_state) {
 	case 0:		// disk name
@@ -711,69 +1136,26 @@ static int curl_direntry2(file_t *dirfp, direntry_t **outentry, int isdirscan, i
 		// falls through
 	case 1:
 		// file names
-#ifdef DEBUG_CURL
-		log_debug("get filename, bufdatalen=%d, bufrp=%d, eof=%d\n",
-			fp->rdbufdatalen, fp->bufrp, *readflag);
-#endif
 		de->de.mode = FS_DIR_MOD_FIL;
-		do {
-			while ((fp->rdbufdatalen <= fp->bufrp) && (eof == 0)) {
-
-				//log_debug("Trying to pull...\n");
-
-				CURLMcode rv = pull_data((curl_endpoint_t*)cep, fp, &eof);
-
-				if (rv != CURLM_OK) {
-					log_error("Error retrieving directory data (%d)\n", rv);
-					mem_free(de);
-					return CBM_ERROR_DIR_ERROR;
-				}
-			}
-			// find length of name
-			
-			while (fp->bufrp < fp->rdbufdatalen) {
-				char c = fp->rdbuffer[fp->bufrp];
-				fp->bufrp ++;
-				if (c == 13) {
-					// ignore
-				} else
-				if (c != 10) {
-					*namep = c;
-					namep++;
-					l++;
-				} else {
-					// end of name
-					*namep = 0;
-					l++;
-#ifdef DEBUG_CURL
-					log_debug("bufrp=%d, datalen=%d\n", fp->bufrp, fp->rdbufdatalen);
-#endif
-					break;
-				}
-				if ((l + 2) >= len) {
-					log_error("read buffer too small for dir name (is %d, need at least %d, concatenating)\n",
-						len, l+2);
-					*namep = 0;
-					l++;
-					break;
-				}
-			}
-
-
-			if (eof != 0) {
-				log_debug("end of dir read\n");
-				fp->read_state++;
-				*namep = 0;
-			}
+		err = next_name(cep, fp, (char**) &de->de.name);
+		if (err != CBM_ERROR_OK) {
+			mem_free(de);
+			return err;
 		}
-		while ((*namep != 0) && (eof == 0));	// not null byte, then not done
-		eof = 0;
-
-		de->de.name = (uint8_t*)mem_alloc_str2(name, "curl_direntry");
-
-		de->de.attr |= extension_to_filetype(name,
+		if (de->de.name[0] != 0) {
+			de->de.attr |= extension_to_filetype((char*) de->de.name,
 					FS_DIR_TYPE_PRG, FS_DIR_TYPE_SEQ);
-		break;
+			break;
+		}
+		// end of the list
+		mem_free(de->de.name);
+		de->de.name = NULL;
+		fp->read_state = 2;
+		if (!isdirscan) {
+			mem_free(de);
+			return CBM_ERROR_FILE_NOT_FOUND;
+		}
+		// falls through
 	case 2:
 		if (isdirscan) {
 			log_debug("final dir entry\n");
@@ -831,19 +1213,29 @@ static int open_file(curl_file_t *file, openpars_t *pars, int type) {
 
 		mem_free(cep->name_buffer);
 		cep->name_buffer = NULL;
-		// prepare name
-		mem_append_str5(&cep->name_buffer, 
-			((provider_t*)(cep->base.ptype))->name,
-			"://",
-			cep->host_buffer,
-			"/",
-			cep->path_buffer);
+		
+		set_security(fp->session, cep);
 
-		mem_append_str2(&cep->name_buffer, "/", fp->path);
+		if (is_http(cep)) {
+			cep->name_buffer = http_url(cep, fp->path);
+			// do not take the error page as file
+			curl_easy_setopt(fp->session, CURLOPT_FAILONERROR, 1l);
+		} else {
+			// prepare name
+			mem_append_str5(&cep->name_buffer, 
+				cep->explicit_tls ? "ftp" : cep->base.ptype->name,
+				"://",
+				cep->host_buffer,
+				"/",
+				cep->path_buffer);
 
-		if (type == FS_OPEN_DR) {
-			// end with a slash "/" to indicate a dir list
-			mem_append_str2(&cep->name_buffer, "/", NULL);
+			mem_append_str2(&cep->name_buffer, "/", fp->path);
+
+			if (type == FS_OPEN_DR) {
+				// end with a slash "/" to indicate a dir list
+				mem_append_str2(&cep->name_buffer, "/", NULL);
+			}
+			cep->name_buffer = encode_url(cep->name_buffer);
 		}
 
 		log_info("curl URL: %s\n", cep->name_buffer);
@@ -909,7 +1301,11 @@ static int open_dr(curl_file_t *file, openpars_t *pars) {
 		char *cmd = NULL;
 		mem_append_str2(&cmd, "NLST ", "" /*file->filename*/);
 		// custom FTP command to make info more grokable
-		curl_easy_setopt(fp->session, CURLOPT_CUSTOMREQUEST, cmd);
+		if (((curl_endpoint_t*) file->file.endpoint)->protocol == PROTO_SFTP) {
+			curl_easy_setopt(fp->session, CURLOPT_DIRLISTONLY, 1l);
+		} else {
+			curl_easy_setopt(fp->session, CURLOPT_CUSTOMREQUEST, cmd);
+		}
 		mem_free(cmd);
 
 		//add to multi session
@@ -1129,7 +1525,40 @@ provider_t ftp_provider = {
 	curl_root,
 	NULL, 	// direct
 	NULL,	// format
-	curl_dump 	// dump
+	curl_dump, 	// dump
+	curl_location	// location
+};
+
+provider_t ftps_provider = {
+	"ftps",
+	CHARSET_ASCII_NAME,
+	false,		// not flat
+	curl_init,
+	curl_end,
+	ftps_temp,
+	curl_to_endpoint,
+	curl_pfree,
+	curl_root,
+	NULL, 	// direct
+	NULL,	// format
+	curl_dump, 	// dump
+	curl_location	// location
+};
+
+provider_t sftp_provider = {
+	"sftp",
+	CHARSET_ASCII_NAME,
+	false,		// not flat
+	curl_init,
+	curl_end,
+	sftp_temp,
+	curl_to_endpoint,
+	curl_pfree,
+	curl_root,
+	NULL, 	// direct
+	NULL,	// format
+	curl_dump, 	// dump
+	curl_location	// location
 };
 
 provider_t http_provider = {
@@ -1144,7 +1573,24 @@ provider_t http_provider = {
 	curl_root,
 	NULL, 	// direct
 	NULL,	// format
-	curl_dump 	// dump
+	curl_dump, 	// dump
+	curl_location	// location
+};
+
+provider_t https_provider = {
+	"https",
+	CHARSET_ASCII_NAME,
+	false,		// not flat
+	curl_init,
+	curl_end,
+	https_temp,
+	curl_to_endpoint,
+	curl_pfree,
+	curl_root,
+	NULL, 	// direct
+	NULL,	// format
+	curl_dump, 	// dump
+	curl_location	// location
 };
 
 static handler_t curl_file_handler = {
@@ -1168,7 +1614,8 @@ static handler_t curl_file_handler = {
         NULL,                   // fs_mkdir,               // create a directory
         NULL,                   // fs_rmdir2,               // remove a directory
         NULL,                   // fs_move2,                // move a file or directory
-        curl_dump_file            // dump file
+        curl_dump_file,            // dump file
+        curl_file_location        // location
 };
 
 

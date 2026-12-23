@@ -384,7 +384,9 @@ static void fsp_ep_free(endpoint_t *ep) {
 	}
 }
 
-static endpoint_t *fsp_temp2(char **path, charset_t cset, int privileged) {
+static endpoint_t *fsp_temp2(char **path, charset_t cset, int privileged, int *err) {
+
+	(void) err;
 
 	(void) cset;
 
@@ -1642,6 +1644,13 @@ static int fs_resolve2(const char **pattern, charset_t cset, file_t **inoutdir) 
 	
 		mem_free(tmpname);
 
+		if (!S_ISDIR(sbuf.st_mode)) {
+			// Maybe a disk image or ZIP file, given with its complete name. 
+			// The caller looks for it in the directory
+			free(newospath);
+			return CBM_ERROR_DIR_NOT_FOUND;
+		}
+
 		// create new struct for subdir
 	
 		File *newfp = reserve_file((fs_endpoint_t*)fp->file.endpoint);
@@ -1779,6 +1788,24 @@ static size_t fs_realsize2(direntry_t *file) {
 
 // ----------------------------------------------------------------------------------
 
+static char *fsp_location(endpoint_t *ep) {
+	char *loc = NULL;
+	mem_append_str2(&loc, "fs:", ((fs_endpoint_t*) ep)->path);
+	return loc;
+}
+
+static char *fs_location(file_t *fp) {
+	char *loc = NULL;
+	const char *ospath = ((File*) fp)->ospath;
+	// remove double slashes etc
+	char *path = os_realpath(ospath);
+	mem_append_str2(&loc, "fs:", path ? path : ospath);
+	free(path);
+	return loc;
+}
+
+// ----------------------------------------------------------------------------------
+
 handler_t fs_file_handler = {
 	"fs_file_handler",
 	fs_resolve2,		// resolve2
@@ -1800,7 +1827,8 @@ handler_t fs_file_handler = {
 	fs_mkdir,		// create a directory
 	fs_rmdir2,		// rmdir2 remove a directory
 	fs_move2,		// move2 a file or directory
-	fs_dump_file		// dump file
+	fs_dump_file,		// dump file
+	fs_location		// location
 };
 
 provider_t fs_provider = {
@@ -1815,7 +1843,8 @@ provider_t fs_provider = {
 	fsp_root,		// file_t* (*root)(endpoint_t *ep);  // root directory for the endpoint
 	fs_direct,
 	NULL,			// format
-	fs_dump			// dump
+	fs_dump,		// dump
+	fsp_location		// location
 };
 
 

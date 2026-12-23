@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -141,11 +142,25 @@ static const struct {
 	{ "config",	offsetof(settings_t, config) },
 	{ "rundir",	offsetof(settings_t, rundir) },
 	{ "xcmd",	offsetof(settings_t, xcmds) },
+	{ "iecunit",	offsetof(settings_t, iec_unit) },
+	{ "ieeeunit",	offsetof(settings_t, ieee_unit) },
 	{ "lastdir",	offsetof(settings_t, lastdir) },
 };
 #define	NUM_STR_KEYS	((int)(sizeof(str_keys) / sizeof(str_keys[0])))
 
 #define	STR_VAR(s, i)	((char**)((char*)(s) + str_keys[i].offset))
+
+bool is_remote(const char *loc) {
+
+	static const char *providers[] = { "ftp:", "ftps:", "sftp:", "http:", "https:", NULL };
+
+	for (int i = 0; providers[i]; i++) {
+		if (!strncasecmp(loc, providers[i], strlen(providers[i]))) {
+			return true;
+		}
+	}
+	return false;
+}
 
 char *settings_default_name(void) {
 
@@ -182,6 +197,10 @@ static void settings_parse(settings_t *s, const char *line) {
 			s->verbose = !strcmp(value, "1");
 			return;
 		}
+		if (len == 10 && !strncmp(p, "verifycert", len)) {
+			s->verify_cert = strcmp(value, "0") != 0;
+			return;
+		}
 		if (len == 6 && !strncmp(p, "drive", 5) && isdigit((unsigned char)p[5])) {
 			if (*value) {
 				set_str(&s->drives[p[5] - '0'], value);
@@ -207,6 +226,7 @@ static void settings_parse(settings_t *s, const char *line) {
 int settings_load(settings_t *s, const char *filename) {
 
 	memset(s, 0, sizeof(*s));
+	s->verify_cert = true;
 	s->filename = xstrdup(filename);
 	for (int i = 0; i < NUM_STR_KEYS; i++) {
 		set_str(STR_VAR(s, i), "");
@@ -277,7 +297,8 @@ int settings_save(const settings_t *s) {
 	for (int i = 0; i < NUM_STR_KEYS; i++) {
 		fprintf(f, "%s=%s\n", str_keys[i].key, *STR_VAR(s, i));
 	}
-	fprintf(f, "verbose=%d\n\n", s->verbose ? 1 : 0);
+	fprintf(f, "verbose=%d\n", s->verbose ? 1 : 0);
+	fprintf(f, "verifycert=%d\n\n", s->verify_cert ? 1 : 0);
 
 	for (int i = 0; i < NUM_DRIVES; i++) {
 		if (s->drives[i]) {

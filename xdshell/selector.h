@@ -32,13 +32,17 @@
 // or where it has been used the last time if start is NULL
 char *select_file(settings_t *s, const char *title, const char *start);
 
-// Select from the recent list or from the favorites
-char *select_from_list(const char *title, const loclist_t *list);
+// Select a serial device, starts in /dev. Returns a path, "auto", or "none"
+char *select_device(const char *current);
 
 // Let the user edit the list of favorites. Saves the changes
 void edit_favorites(settings_t *s);
 
-// The text to show for a location
+// Convert the "//" of an URL (behind the provider), and remove slashes at the end.
+// The parameter is freed
+char *clean_location(char *loc);
+
+// The text to show for a location. Is valid until the next call
 const char *location_text(const char *loc);
 
 // Remove trailing slashes, replace "~", and make it an absolute path starting at dir (or at the

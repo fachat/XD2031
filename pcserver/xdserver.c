@@ -116,9 +116,20 @@ static err_t main_set_verbose(int flag, void *param) {
         return E_OK;
 }
 
+static err_t main_set_verify(int flag, void *param) {
+        (void) param;
+	curl_set_verify(flag);
+        return E_OK;
+}
+
 static cmdline_t main_options[] = {
         { "verbose",    "v",	CMDL_INIT,	PARTYPE_FLAG,   NULL, main_set_verbose, NULL,
                 "Set verbose mode", NULL },
+        { "verify-cert", "V",	CMDL_INIT,	PARTYPE_FLAG,   NULL, main_set_verify, NULL,
+                "Check the certificate of HTTPS and FTPS servers, and the host key\n"
+		"               of SFTP servers against ~/.ssh/known_hosts (default).\n"
+		"               Use --no-verify-cert to accept all, e.g. self-signed ones.\n"
+		"               Then the connection is encrypted, but could be intercepted", NULL },
 	{ "config",	"c",	CMDL_CFG,	PARTYPE_PARAM,	cmdline_set_param, NULL, &cfg_name,
 		"Set name of config file instead of default ~/.xdconfig", NULL },
         { "daemon", 	"D",	CMDL_RUN,	PARTYPE_FLAG,   NULL, main_set_daemon, NULL,

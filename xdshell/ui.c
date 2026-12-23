@@ -201,7 +201,19 @@ static void draw_bottom(void) {
 
 	int y = LINES - 2;
 
-	ui_text(LINES - 1, 0, COLS, current->keys, UI_TITLE, false, false);
+	// two blanks between the keys look better, but only if there is enough room
+	char *keys = xstrdup(current->keys);
+	if (text_width(keys) > COLS) {
+		char *q = keys;
+		for (const char *p = keys; *p; p++) {
+			if (p[0] != ' ' || p[1] != ' ') {
+				*q++ = *p;
+			}
+		}
+		*q = 0;
+	}
+	ui_text(LINES - 1, 0, COLS, keys, UI_TITLE, false, false);
+	free(keys);
 
 	if (edit_prompt == NULL) {
 		curs_set(0);

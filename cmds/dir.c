@@ -165,14 +165,15 @@ static int dir_single(int sockfd, int type, const char *name) {
 	nameinfo_init(&ninfo);
 
 	// do as the firmware does
-	strncpy((char*)buf+1, name, 254);
-	buf[255] = 0;
+	// note that parse_filename needs one byte more than the name and its terminating zero
+	strncpy((char*)buf+1, name, 253);
+	buf[254] = 0;
 	buf[0] = '$';
-	parse_filename(buf, strlen((char*)buf), 256, &ninfo, PARSEHINT_LOAD);
+	parse_filename(buf, strlen((char*)buf), 255, &ninfo, PARSEHINT_LOAD);
 
 	int rv = send_longcmd(sockfd, FS_OPEN_DR, pkgfd, &ninfo);
 
-	if (rv >= 0) {
+	if (rv > 0) {
 		rv = recv_packet(sockfd, buf, 256);
 
 		if (buf[FSP_CMD] == FS_REPLY && buf[FSP_DATA] == CBM_ERROR_OK) {

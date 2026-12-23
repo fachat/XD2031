@@ -13,7 +13,8 @@ A provider enables access to a specific type of storage or file system interface
 So, there are providers for 
 fs:: standard file system
 di:: disk images, 
-ftp/http:: curl (ftp/http), or 
+zip:: ZIP files,
+ftp/ftps/sftp/http/https:: curl, or 
 tcp:: TCP/IP connections
 at the moment.
 
@@ -41,7 +42,7 @@ normal read/write operations transparently.
 Also, a disk image file will be shown in the directory not as a file, but as a directory,
 so it can be CD'd into it.
 
-Further plans include a file handler for zip and potentially other archive files.
+ZIP files are handled the same way, see <<ZIP files>>.
 
 A handler is represented by a
 
@@ -245,3 +246,48 @@ original drives:
 - Some CBM drives allocate a data block at the start of a new side sector, that is missing in 
   the side sector. The drive destroys records when it expands such a file. When 
   a REL file is opened for writing, `di_repair_rel()` adds such a block to the side sector.
+
+[[ZIP files]]
+==== ZIP files
+
+zip_provider.c shows files ending with ".zip" as a directory, if they really are ZIP files. The contents 
+are not checked with the network providers, as this would need a connection for each file in a listing.
+
+- The central directory is read when the archive is opened. Directories that are only part of a 
+  path are created. All endpoints of an archive (the archive itself, and directories in it) share
+  this data in an archive_t, that is freed with the last endpoint.
+- The archive stays open when it is in the file system. From any other place it is read into 
+  memory, as seek is not available, or only for some files. So a ZIP file never depends on another endpoint 
+  except for the file system. But a disk image can be in a ZIP file, thus the zip provider must 
+  be registered before (i.e. freed after) the disk image provider.
+- A file is unpacked into memory when it is opened, and its checksum is verified. 
+  The limit is 64 MB, also for archives that are read into memory.
+- All functions that would write return a WRITE PROTECT.
+
+==== Location of an endpoint
+
+The location() functions in the provider and in the handler return the address of an endpoint or file, in 
+a form that can be used to assign it again. For a disk image or ZIP file this is the location
+of the image file, plus the path within. It is used for the FS_GETDRIVE command.
+
+==== Encrypted connections
+
+curl_provider.c does all protocols of libcurl. For ftps, sftp and https, check_security() connects to the host 
+when the temporary endpoint is created. It returns an error code through the last parameter of tempep(), that is 
+used if there is no endpoint. CBM_ERROR_INSECURE means that a connection would be possible, but is not secure. 
+
+For ftps it also finds out if the server uses implicit (port 990) or explicit FTPS (port 21). The result is 
+stored in the endpoint ("explicit_tls"), and each session uses CURLUSESSL_ALL then. So curl never sends the login
+without encryption. set_security() must be called for each new curl session.
+
+==== End of file with curl
+
+The data from curl can arrive before it is known that the file has ended. But the EOF flag must be sent with
+the last byte, as the CBM side would get an additional byte otherwise. So reply_with_data() keeps the last byte 
+until there is more data, or the end of the file has been reached.
+
+==== HTTP
+
+There is no directory listing with HTTP. So when a file is looked up, curl_direntry2() asks the server 
+for the exact name with a HEAD request, and returns a single directory entry. Wildcards 
+do not match anything.

@@ -23,7 +23,7 @@ else
   ARCH    = posix
   #output of `curl-config --libs`
   #LDFLAGS=-L/usr/lib/i386-linux-gnu -lcurl -Wl,-Bsymbolic-functions
-  LDFLAGS = -lncurses -lcurl -lc
+  LDFLAGS = -lncurses -lcurl -lz -lc
 endif
 
 

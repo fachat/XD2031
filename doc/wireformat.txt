@@ -334,6 +334,21 @@ FS_ASSIGN
 	and the rest of the parameter directly afterwards.
 	It is replied to with an FS_REPLY packet.
 
+FS_GETDRIVE
+	Get the location that is assigned to a drive. This is used by tools that connect to 
+	the tools socket, not by the firmware. The payload is a single byte with a drive number.
+	The reply is for the first drive with this or a higher number that is assigned. So to 
+	get all drives, start with 0, and then use the drive number of the reply plus one.
+	The reply is an FS_DATA_EOF packet with this payload:
+
+	0:	drive number
+	1:	flags. Bit 0: the location is too long for the packet, so the end is missing
+	2:	location, zero-terminated
+
+	The location is what has been assigned, so it does not depend on the current directory. It 
+	has the same form as in an assign command, with an absolute path, e.g. "fs:/home/me/a.d64"
+	If there are no more drives, the reply is an FS_REPLY packet with CBM_ERROR_DRIVE_NOT_READY.
+
 FS_RESET
 FS_SETOPT
 	The FS_RESET packet is sent by the firmware after the firmware reset, to notify the 

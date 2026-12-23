@@ -248,9 +248,7 @@ void parse_cmd_pars (uint8_t *cmdstr, uint8_t len, command_t cmd, nameinfo_t *re
 }
 
 
-static void parse_open (uint8_t *filename, uint8_t load, uint8_t len, nameinfo_t *result) {
-
-	(void) len;
+static void parse_open (uint8_t *filename, nameinfo_t *result) {
 
 	uint8_t *p;
 
@@ -400,7 +398,7 @@ void parse_filename(uint8_t *in, uint8_t dlen, uint8_t inlen, nameinfo_t *result
 			result->cmd = CMD_DIR;
 			parse_cmd_pars(p+1, len-1, result->cmd, result);
 		} else {
-			parse_open(p, parsehint & PARSEHINT_LOAD, len, result);
+			parse_open(p, result);
 		}
 		dump_result(result);
 	}

@@ -73,7 +73,8 @@ typedef struct {
 	// create a new temporary endpoint instance;
 	// this happens when a file with direct provider
 	// name is opened, like "ftp:host/dir"
-	endpoint_t *(*tempep) (char **par, charset_t cset, int priv);
+	// Returns NULL on error, and may then set *err to a specific error code
+	endpoint_t *(*tempep) (char **par, charset_t cset, int priv, int *err);
 
 	// convert dir to endpoint for assign
 	int (*to_endpoint) (file_t * f, endpoint_t ** outep);
@@ -93,6 +94,10 @@ typedef struct {
 
 	// dump / debug
 	void (*dump) (int indent);
+
+	// The address of the endpoint, in a form that can be used in an assign, like "fs:/dir". 
+	// It is mem_alloc'd. Returns NULL if not known. May be NULL if not supported
+	char *(*location) (endpoint_t * ep);
 } provider_t;
 
 // values to be set in the out parameter readflag for readfile()
@@ -248,6 +253,9 @@ struct _handler {
 
 	void (*dump) (file_t * fp, int recurse, int indent);	// dump info for analysis / debug
 
+	// the address of the file, as in provider_t. For files that can contain an endpoint
+	char *(*location) (file_t * fp);
+
 };
 
 // values to be set in the out parameter readflag for readfile()
@@ -262,6 +270,18 @@ int provider_assign(int drive, drive_and_name_t *to_addr, charset_t cset,
 		    int from_cmdline);
 
 provider_t *provider_find(const char *pname);
+
+// is this provider using a protocol where each access needs a network connection?
+bool provider_is_remote(const provider_t *prov);
+
+// Check the certificate (HTTPS, FTPS) or host key (SFTP) of the server? This is the default
+void curl_set_verify(bool verify);
+
+/**
+ * Returns the address of an endpoint in a form that can be used in an assign. It is mem_alloc'd, 
+ * and never NULL. If the location is not known it only consists of the provider name and ":"
+ */
+char *provider_location(endpoint_t *ep);
 
 /**
  * Change the current directory of a drive. The path is relative to the current directory, or

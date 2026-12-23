@@ -355,7 +355,8 @@ static handler_t x00_handler = {
 	NULL,		// mkdir not supported
 	NULL,		// rmdir2 not supported
 	NULL,		// move2 not supported
-	x00_dump
+	x00_dump,
+	NULL		// location
 };
 
 

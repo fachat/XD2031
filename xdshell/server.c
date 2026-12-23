@@ -48,6 +48,7 @@
 #endif
 
 #include "errnames.h"
+#include "errors.h"
 #include "wireformat.h"
 
 #include "server.h"
@@ -55,7 +56,8 @@
 #define	MAX_LOG		2000
 #define	MAX_LINE	1000
 
-#define	ASSIGN_TIMEOUT	5000	// ms to wait for the reply to an assign
+#define	REPLY_TIMEOUT	5000	// ms to wait for a reply
+#define	NET_TIMEOUT	30000	// same, when the server has to connect to another host
 #define	QUIT_TIMEOUT	3000	// ms before the server is terminated the hard way
 #define	ERROR_TIME	2000	// ms an error in the log is regarded as the reason for the end
 #define	STDIN_DELAY	1500	// ms between commands if we can't see if they are read
@@ -290,6 +292,47 @@ static int tools_connect(bool checkpid) {
 }
 
 /*
+ * realpath() that also works for a path in a disk image or ZIP file, or if the path does
+ * not exist at all. The part that can not be resolved is just appended.
+ */
+static char *resolve_path(const char *path) {
+
+	char *start = xstrdup(path);
+	char *result = NULL;
+
+	for (;;) {
+		char *real = realpath(start, NULL);
+		size_t len = strlen(start);
+		if (real != NULL) {
+			result = xasprintf("%s%s", strcmp(real, "/") || !path[len] ? real : "", path + len);
+			free(real);
+			break;
+		}
+		char *slash = strrchr(start, '/');
+		if (slash == NULL || slash == start) {
+			result = xstrdup(path);
+			break;
+		}
+		*slash = 0;
+	}
+	free(start);
+	return result;
+}
+
+bool same_location(const char *loc1, const char *loc2) {
+
+	if (strncmp(loc1, "fs:/", 4) || strncmp(loc2, "fs:/", 4)) {
+		return !strcmp(loc1, loc2);
+	}
+	char *path1 = resolve_path(loc1 + 3);
+	char *path2 = resolve_path(loc2 + 3);
+	bool same = !strcmp(path1, path2);
+	free(path1);
+	free(path2);
+	return same;
+}
+
+/*
  * convert a location into what the server expects; returns NULL on error
  *
  * With a run directory a "/" at the start of a path in a packet is the run directory, not
@@ -301,11 +344,7 @@ static char *server_location(const char *loc) {
 		return xstrdup(loc);
 	}
 
-	char *real = realpath(loc + 3, NULL);
-	if (real == NULL) {
-		set_error("%s: %s", loc + 3, strerror(errno));
-		return NULL;
-	}
+	char *real = resolve_path(loc + 3);
 
 	// the limit may be "/"
 	size_t len = strcmp(limit, "/") ? strlen(limit) : 0;
@@ -321,15 +360,17 @@ static char *server_location(const char *loc) {
 }
 
 /*
- * Send a packet and wait for the 4 byte reply with the error code.
+ * Send a packet and wait for the reply, that is written to the reply buffer of 256 bytes. 
+ * Returns the length of the reply, or -1 on error.
  * Handles the log output while waiting, as otherwise the server may block on a full pipe
  */
-static int transact(const uint8_t *buf, int len) {
+static int transact(const uint8_t *buf, int len, uint8_t *reply, int timeout) {
 
-	uint8_t reply[FSP_DATA + 1];
 	int n = 0;
-	int rv = -1;
-	long long end = now_ms() + ASSIGN_TIMEOUT;
+	int need = FSP_DATA;		// until we know the length
+	long long end = now_ms() + timeout;
+
+	no_answer = false;
 
 	// The server only allows a single waiting connection. EAGAIN means that it has not
 	// yet handled the one before
@@ -350,7 +391,7 @@ static int transact(const uint8_t *buf, int len) {
 		return -1;
 	}
 
-	while (n < (int)sizeof(reply)) {
+	while (n < need) {
 
 		long long rest = end - now_ms();
 		if (rest <= 0) {
@@ -370,7 +411,7 @@ static int transact(const uint8_t *buf, int len) {
 			read_log();
 		}
 		if (p[0].revents) {
-			ssize_t r = recv(fd, reply + n, sizeof(reply) - n, 0);
+			ssize_t r = recv(fd, reply + n, need - n, 0);
 			if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) {
 				set_error("The server closed the connection");
 				break;
@@ -378,17 +419,74 @@ static int transact(const uint8_t *buf, int len) {
 			if (r > 0) {
 				n += r;
 			}
-		}
-	}
-	if (n == (int)sizeof(reply)) {
-		if (reply[FSP_CMD] == FS_REPLY) {
-			rv = reply[FSP_DATA];
-		} else {
-			set_error("Unexpected reply from the server");
+			if (n == FSP_DATA && need == FSP_DATA) {
+				need = reply[FSP_LEN];
+			}
 		}
 	}
 	close(fd);
-	return rv;
+	if (n < need) {
+		return -1;
+	}
+	if (n <= FSP_DATA) {
+		set_error("Unexpected reply from the server");
+		return -1;
+	}
+	return n;
+}
+
+bool server_get_drives(char *locs[NUM_DRIVES]) {
+
+	uint8_t buf[FSP_DATA + 1];
+	uint8_t reply[257];
+	bool ok = false;
+
+	for (int i = 0; i < NUM_DRIVES; i++) {
+		locs[i] = NULL;
+	}
+	if (state != SRV_RUNNING) {
+		return set_error("The server is not running");
+	}
+
+	// each reply has the next assigned drive
+	for (int drive = 0; drive < NUM_DRIVES; ) {
+		buf[FSP_CMD] = FS_GETDRIVE;
+		buf[FSP_LEN] = sizeof(buf);
+		buf[FSP_FD] = 0;
+		buf[FSP_DATA] = drive;
+
+		int len = transact(buf, sizeof(buf), reply, REPLY_TIMEOUT);
+		if (len < 0) {
+			break;
+		}
+		if (reply[FSP_CMD] == FS_REPLY) {
+			ok = (reply[FSP_DATA] == CBM_ERROR_DRIVE_NOT_READY);
+			if (!ok) {
+				set_error("The server can not list the drives, it is too old");
+			}
+			break;
+		}
+		const uint8_t *data = reply + FSP_DATA;
+		int next = data[FS_GETDRIVE_DRIVE];
+		if (reply[FSP_CMD] != FS_DATA_EOF || len <= FSP_DATA + FS_GETDRIVE_NAME 
+				|| next < drive || next >= NUM_DRIVES) {
+			set_error("Unexpected reply from the server");
+			break;
+		}
+		reply[len] = 0;
+		const char *name = (const char*) data + FS_GETDRIVE_NAME;
+		bool cut = (data[FS_GETDRIVE_FLAGS] & FS_GETDRIVE_FLAG_CUT) || (*name && name[strlen(name) - 1] == ':');
+		locs[next] = xasprintf("%s%s", name, cut ? "..." : "");
+		drive = next + 1;
+		ok = (drive == NUM_DRIVES);
+	}
+	if (!ok) {
+		for (int i = 0; i < NUM_DRIVES; i++) {
+			free(locs[i]);
+			locs[i] = NULL;
+		}
+	}
+	return ok;
 }
 
 bool server_assign(int drive, const char *loc) {
@@ -396,8 +494,6 @@ bool server_assign(int drive, const char *loc) {
 	if (state != SRV_RUNNING) {
 		return set_error("The server is not running");
 	}
-
-	no_answer = false;
 
 	// an empty path un-assigns the drive
 	char *name = server_location(loc ? loc : "fs:");
@@ -426,13 +522,24 @@ bool server_assign(int drive, const char *loc) {
 	buf[FSP_LEN] = p;
 	buf[FSP_FD] = 0;
 
-	int rv = transact(buf, p);
+	bool remote = loc && is_remote(loc);
+	uint8_t reply[257];
 
-	if (rv > 0) {
+	if (transact(buf, p, reply, remote ? NET_TIMEOUT : REPLY_TIMEOUT) < 0) {
+		return false;
+	}
+	if (reply[FSP_CMD] != FS_REPLY) {
+		return set_error("Unexpected reply from the server");
+	}
+	int rv = reply[FSP_DATA];
+	if (rv != CBM_ERROR_OK) {
 		const char *msg = errmsg(rv);
+		if (rv == CBM_ERROR_INSECURE) {
+			return set_error("%02d,%s - see the log (l) for the reason", rv, msg);
+		}
 		return set_error("%02d,%s", rv, *msg == ' ' ? msg + 1 : msg);
 	}
-	return rv == 0;
+	return true;
 }
 
 // ----------------------------------------------------------------------------
@@ -474,12 +581,23 @@ static void build_args(loclist_t *args, const settings_t *s) {
 	if (s->verbose) {
 		add_arg(args, "-v", "");
 	}
+	if (!s->verify_cert) {
+		add_arg(args, "--no-verify-cert", "");
+	}
 
 	char *x = xstrdup(s->xcmds);
 	for (char *p = strtok(x, " \t"); p != NULL; p = strtok(NULL, " \t")) {
 		add_arg(args, "-X", p);
 	}
 	free(x);
+
+	// after the X-commands, so these are what is used
+	if (s->iec_unit[0]) {
+		add_arg(args, "-Xiec:U=", s->iec_unit);
+	}
+	if (s->ieee_unit[0]) {
+		add_arg(args, "-Xieee:U=", s->ieee_unit);
+	}
 }
 
 bool server_start(const settings_t *s) {

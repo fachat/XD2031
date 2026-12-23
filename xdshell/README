@@ -33,24 +33,27 @@ Main screen:
 	Up/Down, 0-9	select a drive
 	a		assign the selected drive. Opens the file selector
 	u		un-assign the selected drive
+	r		refresh: read the drives from the server, see below
 	f		edit the list of favorites
-	o		options: device, run directory, X-commands...
+	o		options: device, unit numbers, run directory, X-commands...
 	s		start or stop the server
 	R		restart the server, needed after most options have been changed
 	:		send a command to the server, e.g. ":dump" or ":help"
 	l		show the complete log
 	q		stop the server and quit (also Ctrl-C, but without asking)
 
-File selector. It shows directories and disk images (*.dNN):
+File selector. It shows directories, disk images (*.dNN) and ZIP files:
 
 	Up/Down...	move
-	Return		open a directory, or select a disk image. Use the first entry to 
-			select the directory that is currently shown
-	Space		select a directory or disk image without opening it
+	Return		open a directory, or select a disk image or ZIP file. Use the first 
+			entry to select the directory that is currently shown
+	Space		select a directory without opening it
 	Left/Right	parent directory / open directory
 	r		list of recently used locations
 	f		list of favorites
-	e		enter a path, or an internet address like "ftp:host/path"
+	u		enter a URL like "ftp://example.com/pub". Also possible are ftps://,
+			sftp://, http:// and https://
+	e		enter a path, e.g. of a directory in a ZIP file: "games.zip/chess"
 	.		show hidden files
 	Esc, q		back
 
@@ -58,11 +61,54 @@ Lists of recent locations and favorites:
 
 	Up/Down, Return	select a location
 	0-9		directly select one of the first ten locations
-	d		delete (only when editing the favorites from the main screen)
-	n		new favorite, opens the file selector (same)
+	d		delete the selected favorite
+	n		new favorite, opens the file selector
 	Left, Esc, q	back
 
+The favorites can be edited from the main screen, and also from the file selector when assigning a drive. 
+
+Options: Up/Down to move, Return to change, R to restart the server, and Left, Esc, or q to go back.
+
 So "0 a r 1" assigns the location that has been used before the current one to drive 0.
+
+
+DEVICE AND UNIT NUMBERS
+-----------------------
+
+The "Device" option opens the file selector in /dev. It shows the usual USB serial devices, press "." 
+to see all others. If there is more than one device, use those in /dev/serial/by-id, as these
+names do not change.
+
+The "IEC unit" and "IEEE488 unit" options set the unit number (device address) of each bus. When 
+they are empty nothing is sent. Then the device uses the number stored in the device, or 8. 
+These options replace an "iec:U=..." in the X-commands.
+
+
+ENCRYPTED CONNECTIONS
+---------------------
+
+If a drive can not be assigned due to "54,INSECURE CONNECTION", the reason is in the log ("l"). For 
+example the server has a self-signed certificate, FTPS is not supported by the server, or the SFTP host is 
+not in ~/.ssh/known_hosts yet. See "Encrypted connections" in ../doc/README.
+
+The option "Check certs" can be switched off to accept every certificate and host. This changes at once, 
+and is for all drives.
+
+If there is a password in a URL ("ftps://joe:secret@example.com"), it is stored in the settings file, and
+shown on the screen. With SFTP it is better to use a key.
+
+
+DRIVES ASSIGNED IN THE SERVER
+-----------------------------
+
+Drives can also be assigned by other means: in the "Server config" file, with xdcmd, or from the 
+Commodore side. xdshell reads the drives from the server when it has been started, and with "r":
+
+- A drive that is not in the settings of xdshell is taken over
+- If a drive is different, or has been un-assigned in the server, xdshell asks what to do:
+	r	replace: use the drive of the server
+	i	ignore: keep the one of xdshell, and assign it in the server again
+	R, I	same for all remaining drives. Esc is the same as I
 
 
 NOTES
@@ -72,8 +118,7 @@ NOTES
   When xdshell is started again, the drives are assigned as before. If one of them can 
   not be assigned, the reason is shown but it stays in the settings.
 - The server does not read ~/.xdconfig when it is started by xdshell. Set it as "Server config" 
-  in the options if you need it. Drives assigned in that file are not shown in xdshell. 
-  Neither are drives that are assigned from the Commodore side.
+  in the options if you need it.
 - By default the server assigns the current directory to drive 0. xdshell removes this if there 
   is no drive 0 in the settings.
 - X-commands in the options are given to the server as command line parameters, so they need a 

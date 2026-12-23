@@ -66,8 +66,24 @@ int send_cmd(int sockfd, uint8_t cmd, uint8_t fd) {
 	return send_packet(sockfd, buf, FSP_DATA);
 }
 
-// convenience
+// maximum length of a name in the packet, incl. drive, ':' and terminating zero
+static int packet_len(const drive_and_name_t *name) {
+	return 3 + (name->drivename ? strlen((const char*)name->drivename) : 0)
+		+ (name->name ? name->namelen : 0);
+}
+
+// convenience; returns zero if the names do not fit into a packet
 int send_longcmd(int sockfd, uint8_t cmd, uint8_t fd, nameinfo_t *ninfo) {
+
+	// options are "T=L" plus up to 5 digits and the terminating zero
+	int maxlen = FSP_DATA + 9 + packet_len(&ninfo->trg);
+	for (int i = 0; i < ninfo->num_files; i++) {
+		maxlen += packet_len(&ninfo->file[i]);
+	}
+	if (maxlen > 255) {
+		log_error("The names are too long!\n");
+		return 0;
+	}
 
 	uint8_t *buf = mem_alloc_c(256, "longcmd buffer");
 
@@ -222,10 +238,13 @@ static const cmdtab_t cmdtab[] = {
 			{ NULL } },
 	{	"assign",	cmd_assign,
 			"Assign a drive to a new drivespec with parameters:",
-			{ 	"<drivespec>    '<drive>:[<prov>]=<path>'", 
-			  	"               E.g. '0:fs=/home/user/.xdsamples'",
+			{ 	"<drivespec>    '<drive>:=[<prov>:]<path>'", 
+			  	"               E.g. '0:=fs:/home/user/.xdsamples'",
 				"               For more details see the server documentation.",
 			NULL }},
+	{	"drives",	cmd_drives,
+			"List all assigned drives, in the form used by 'assign'",
+			{ NULL } },
 	{	"dir",	cmd_dir,
 			"Show the directory of the given drive in CBM format, optionally filtered by a pattern:",
 			{	"[[<drive:>]<pattern>]",

@@ -63,6 +63,7 @@ const char IN_ROM STR_ILLEGAL_T_OR_S[]       = "ILLEGAL TRACK OR SECTOR";
 const char IN_ROM STR_OVERFLOW_IN_RECORD[]   = "OVERFLOW IN RECORD";
 const char IN_ROM STR_RECORD_NOT_PRESENT[]   = " RECORD NOT PRESENT";
 const char IN_ROM STR_TOO_LARGE[]            = " FILE TOO LARGE";
+const char IN_ROM STR_INSECURE[]             = "INSECURE CONNECTION";
 const char IN_ROM STR_EMPTY[]                = "";
 
 const struct err_struct IN_ROM err_tab[] = {
@@ -99,6 +100,7 @@ const struct err_struct IN_ROM err_tab[] = {
 	{CBM_ERROR_OVERFLOW_IN_RECORD   , STR_OVERFLOW_IN_RECORD   },
 	{CBM_ERROR_RECORD_NOT_PRESENT   , STR_RECORD_NOT_PRESENT   },
 	{CBM_ERROR_TOO_LARGE            , STR_TOO_LARGE            },
+	{CBM_ERROR_INSECURE             , STR_INSECURE             },
 	{CBM_ERROR_DOSVERSION           , versionstr               }
 };
 

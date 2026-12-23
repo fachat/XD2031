@@ -37,6 +37,11 @@ putting it into the assign path, like:
 
         -A0:=fs:../sample/test.d64
 
+ZIP files work the same way. Both are shown as a directory (without the extension), so it is 
+also possible to change into one with "CD". Files in a ZIP file can only be read, and it 
+is not possible to change anything in it. Disk images and ZIP files in a ZIP file can be used 
+as well. Archives that are encrypted, or are larger than 4 GB (ZIP64) are not supported.
+
 Now you can switch on the Commodore equipment.
 
 On the Commodore BASIC 4 PET you can now for example use
@@ -237,11 +242,14 @@ providers are available:
 
 	fs 	- provides access to the server file system
 	ftp	- provides read-only access to an FTP server
+	ftps	- same, but encrypted
+	sftp	- provides read-only access to the files on an SSH server
 	http	- provides read-only access to an HTTP server
+	https	- same, but encrypted
 	tcp	- provides asynchronous read/write TCP connections
 
 To use such a provider, a path needs to be configured as well as base address. For the
-ftp and http providers the path contains a server name as well.
+ftp, ftps, sftp, http and https providers the path contains a server name as well.
 You can then assign a provider and path to a drive number, accessible from the 
 Commodore equipment with:
 
@@ -264,6 +272,31 @@ or
 	A4:=0:subdir
 
 (Note: the short-cut does currently not work for ftp/http)
+
+Encrypted connections: with ftps, sftp and https the server connects when the drive is 
+assigned. If the connection is not secure the drive is not assigned, and the error is
+"54,INSECURE CONNECTION". The reason is in the log of the server.
+
+	ftps	First tries port 990, where the connection is encrypted from the start. If 
+		this port can not be reached, port 21 is used and switched to encryption 
+		("explicit FTPS"). If the server does not support this, the assign fails, 
+		before the user name and password are sent. If a port is given, only this 
+		one is used, and it can be of either kind.
+		User and password: A2:=ftps:joe:secret@example.com/pub
+
+	sftp	The host must be in ~/.ssh/known_hosts, so connect once with "ssh" before. 
+		The login uses the ssh-agent, or a key in ~/.ssh without passphrase. A 
+		password can be given like with ftps, and without a user name the one of
+		the server process is used. The path starts at the root directory, use "~"
+		for the home directory: A3:=sftp:joe@example.com/~/games
+
+	https	A redirect to an unencrypted address is not followed.
+
+Certificates are checked against those of the operating system. To use a server with a 
+self-signed certificate, or an unknown ssh host, start the xdserver with "--no-verify-cert".
+
+Passwords are visible in the log and the settings, and in the process list if they are on the 
+command line. So a key for sftp is the better option.
 
 
 

@@ -214,7 +214,7 @@ static void send(void) {
 	}	
 }
 
-static char dbgcnt = 1;
+//static char dbgcnt = 1;
 
 /**
  * interrupt for received data

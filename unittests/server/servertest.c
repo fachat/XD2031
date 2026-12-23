@@ -34,7 +34,12 @@
 #include <string.h>
 #include <ctype.h>
 #include <unistd.h>
+#include <signal.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 #include <sys/stat.h>
+#include <zlib.h>
 
 #include "myunit.h"
 
@@ -1188,6 +1193,505 @@ static void typed_files() {
 }
 
 // -----------------------------------------------------------------------
+// ZIP files
+
+static char zip[2*1024*1024];
+static int ziplen;
+static char zipdir[4096];
+static int zipdirlen;
+static int zipnum;
+
+static char *put16(char *p, int v) {
+	*p++ = v;
+	*p++ = v >> 8;
+	return p;
+}
+
+static char *put32(char *p, unsigned int v) {
+	return put16(put16(p, v & 0xffff), v >> 16);
+}
+
+static void zip_start(const char *prefix) {
+	strcpy(zip, prefix);
+	ziplen = strlen(prefix);
+	zipdirlen = 0;
+	zipnum = 0;
+}
+
+static void zip_add(const char *name, const char *contents, int len, bool deflated, int flags) {
+
+	static char packed[1024*1024 + 1000];
+	int packedlen = len;
+	unsigned int crc = crc32(0, (const Bytef*) contents, len);
+	int offset = ziplen;
+
+	if (deflated) {
+		z_stream z;
+		memset(&z, 0, sizeof(z));
+		deflateInit2(&z, 9, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
+		z.next_in = (Bytef*) contents;
+		z.avail_in = len;
+		z.next_out = (Bytef*) packed;
+		z.avail_out = sizeof(packed);
+		eq("deflate", deflate(&z, Z_FINISH), Z_STREAM_END);
+		packedlen = z.total_out;
+		deflateEnd(&z);
+	} else {
+		memcpy(packed, contents, len);
+	}
+
+	for (int central = 0; central < 2; central++) {
+		char *start = central ? zipdir + zipdirlen : zip + ziplen;
+		char *p = put32(start, central ? 0x02014b50 : 0x04034b50);
+		if (central) {
+			p = put16(p, 20);
+		}
+		p = put16(p, 20);
+		p = put16(p, flags);
+		p = put16(p, deflated ? 8 : 0);
+		p = put16(p, 0x6000);			// 12:00:00
+		p = put16(p, (6 << 9) | (4 << 5) | 1);	// 1986-04-01
+		p = put32(p, crc);
+		p = put32(p, packedlen);
+		p = put32(p, len);
+		p = put16(p, strlen(name));
+		p = put16(p, 0);
+		if (central) {
+			p = put16(p, 0);
+			p = put16(p, 0);
+			p = put16(p, 0);
+			p = put32(p, 0);
+			p = put32(p, offset);
+		}
+		strcpy(p, name);
+		p += strlen(name);
+		if (central) {
+			zipdirlen += p - start;
+		} else {
+			memcpy(p, packed, packedlen);
+			ziplen += p - start + packedlen;
+		}
+	}
+	zipnum++;
+}
+
+static void zip_str(const char *name, const char *contents) {
+	zip_add(name, contents, strlen(contents), true, 0);
+}
+
+static void zip_end(const char *file, const char *comment, int prefix) {
+	int offset = ziplen;
+	memcpy(zip + ziplen, zipdir, zipdirlen);
+	char *p = put32(zip + ziplen + zipdirlen, 0x06054b50);
+	p = put32(p, 0);
+	p = put16(p, zipnum);
+	p = put16(p, zipnum);
+	p = put32(p, zipdirlen);
+	p = put32(p, offset - prefix);
+	p = put16(p, strlen(comment));
+	strcpy(p, comment);
+	ziplen = p + strlen(comment) - zip;
+	host_write(file, zip, ziplen);
+}
+
+static void zip_example(const char *file) {
+	zip_start("");
+	zip_str("one", "first");
+	zip_add("stored", "not packed", 10, false, 0);
+	zip_str("sub/two", "second");
+	zip_str("sub/deep/three", "third");
+	zip_str("dir/", "");
+	zip_str("empty", "");
+	zip_str("seq,s", "seq data");
+	zip_end(file, "a comment", 0);
+}
+
+static void zip_files() {
+	setup();
+	zip_example("arc.zip");
+	host_write("other.zip", "no zip file", 11);
+	host_write("empty.zip", "", 0);
+
+	mu_assert_info_str_eq("is a directory", list("0:arc"), "[0] arc/ .");
+	mu_assert_info_str_eq("not a ZIP file", get_str("0:other.zip"), "no zip file");
+	mu_assert_info_str_eq("list empty file", list("0:empty.zip"), "[0] empty.zip .");
+
+	mu_assert_info_str_eq("list", list("0:arc/"), "[0] one stored sub/ dir/ empty seq .");
+	eq("no blocks free", free_blocks, 0);
+	mu_assert_info_str_eq("list sub", list("0:arc/sub/"), "[0] two deep/ .");
+	mu_assert_info_str_eq("list pattern", list("0:arc.zip/s*"), "[0] stored sub/ seq .");
+	mu_assert_info_str_eq("list empty", list("0:arc/dir/"), "[0] .");
+
+	mu_assert_info_str_eq("read", get_str("0:arc/one"), "first");
+	mu_assert_info_str_eq("read full name", get_str("0:arc.zip/one"), "first");
+	mu_assert_info_str_eq("read stored", get_str("0:arc/stored"), "not packed");
+	mu_assert_info_str_eq("read deep", get_str("0:arc/sub/deep/three"), "third");
+	mu_assert_info_str_eq("read wildcard", get_str("0:a*/su*/t*"), "second");
+	eq("read empty", get("", "0:arc/empty"), CBM_ERROR_OK);
+	eq("length empty", datalen, 0);
+	eq("type", get("T=S", "0:arc/seq"), CBM_ERROR_OK);
+	eq("missing", get("", "0:arc/two"), CBM_ERROR_FILE_NOT_FOUND);
+	eq("directory", get("", "0:arc/sub"), CBM_ERROR_FILE_TYPE_MISMATCH);
+
+	// longer than a buffer
+	zip_start("");
+	fill(1, 100000);
+	zip_add("long", pattern, 100000, true, 0);
+	zip_end("long.zip", "", 0);
+	check_fill("0:long/long", 1, 100000);
+
+	// something else, even if there is an archive at the end
+	zip_start("self extracting");
+	zip_str("file", "contents");
+	zip_end("sfx.zip", "", 15);
+	eq("seen as file", get("", "0:sfx.zip"), CBM_ERROR_OK);
+	eq("length", datalen, ziplen);
+	done();
+}
+
+static void zip_protect() {
+	setup();
+	zip_example("arc.zip");
+	host_write("file", "x", 1);
+	eq("new", put_str("0:arc/new", "x"), CBM_ERROR_WRITE_PROTECT);
+	eq("overwrite", put(FS_OPEN_OW, "", "0:arc/one", "x", 1), CBM_ERROR_WRITE_PROTECT);
+	eq("append", put(FS_OPEN_AP, "", "0:arc/one", "x", 1), CBM_ERROR_WRITE_PROTECT);
+	eq("exists", put_str("0:arc/one", "x"), CBM_ERROR_FILE_EXISTS);
+	eq("scratch", scratch("0:arc/*", 0), 0);
+	eq("rmdir", scratch("0:arc/dir", 1), 0);
+	eq("mkdir", run(cmd_mkdir, "0:arc/new"), CBM_ERROR_WRITE_PROTECT);
+	eq("rename", run(cmd_move, "0:arc/new|0:arc/one"), CBM_ERROR_WRITE_PROTECT);
+	eq("copy into", run(cmd_copy, "0:arc/new|0:file") != CBM_ERROR_OK, 1);
+	eq("move into", run(cmd_move, "0:arc/new|0:file") != CBM_ERROR_OK, 1);
+	mu_assert_info_str_eq("file is still there", get_str("0:file"), "x");
+	eq("copy out", run(cmd_copy, "0:copy|0:arc/one"), CBM_ERROR_OK);
+	mu_assert_info_str_eq("copied", get_str("0:copy"), "first");
+	eq("scratch the archive", scratch("0:arc", 0), 0);
+	mu_assert_info_str_eq("unchanged", get_str("0:arc/one"), "first");
+	done();
+}
+
+static void zip_drives() {
+	setup();
+	zip_example("arc.zip");
+	eq("cd", run(cmd_chdir, "0:arc"), CBM_ERROR_OK);
+	mu_assert_info_str_eq("read", get_str("0:one"), "first");
+	eq("cd sub", run(cmd_chdir, "0:sub"), CBM_ERROR_OK);
+	mu_assert_info_str_eq("read sub", get_str("0:two"), "second");
+	mu_assert_info_str_eq("read parent", get_str("0:../one"), "first");
+	eq("cd deep", run(cmd_chdir, "0:deep"), CBM_ERROR_OK);
+	eq("cd ../..", run(cmd_chdir, "0:../.."), CBM_ERROR_OK);
+	mu_assert_info_str_eq("read again", get_str("0:one"), "first");
+	eq("cd out", run(cmd_chdir, "0:.."), CBM_ERROR_OK);
+	mu_assert_info_str_eq("list outside", list("0:a*"), "[0] arc/ .");
+	eq("cd to file", run(cmd_chdir, "0:arc/one") != CBM_ERROR_OK, 1);
+
+	eq("assign", assign("1:=fs:arc.zip"), CBM_ERROR_OK);
+	eq("assign sub", assign("2:=fs:arc.zip/sub"), CBM_ERROR_OK);
+	mu_assert_info_str_eq("read 1", get_str("1:one"), "first");
+	mu_assert_info_str_eq("read 2", get_str("2:two"), "second");
+	eq("no way up", run(cmd_chdir, "2:.."), CBM_ERROR_OK);
+	mu_assert_info_str_eq("still there", get_str("2:two"), "second");
+
+	// re-assign while a file is open
+	char buf[100];
+	int len = 0;
+	int flag = 0;
+	eq("open", open_file(CHAN, FS_OPEN_RD, "", "1:one"), CBM_ERROR_OK);
+	eq("un-assign", assign("1:="), CBM_ERROR_OK);
+	eq("read", cmd_read(CHAN, buf, &len, &flag, CHARSET_ASCII, &lastdrv), CBM_ERROR_OK);
+	eq("close", close_file(CHAN), CBM_ERROR_OK);
+
+	// a changed file must be read again
+	zip_start("");
+	zip_str("new", "changed");
+	zip_end("new", "", 0);
+	eq("replace", rename("new", "arc.zip"), 0);
+	mu_assert_info_str_eq("changed", get_str("0:arc/new"), "changed");
+	mu_assert_info_str_eq("still the old one", get_str("2:two"), "second");
+	done();
+}
+
+// ZIP in ZIP, disk image in ZIP, ZIP in disk image
+static void zip_nested() {
+
+	static char inner[1024*1024];
+
+	setup();
+	new_image(1, "disk.d64", 174848);
+	eq("write", put_str("1:file", "on disk"), CBM_ERROR_OK);
+	zip_example("arc.zip");
+	eq("into image", put(FS_OPEN_WR, "", "1:in.zip", zip, ziplen), CBM_ERROR_OK);
+	mu_assert_info_str_eq("ZIP in image", get_str("1:in/sub/two"), "second");
+	mu_assert_info_str_eq("path to ZIP in image", get_str("0:disk/in.zip/one"), "first");
+	eq("un-assign", assign("1:="), CBM_ERROR_OK);
+
+	FILE *f = fopen("disk.d64", "rb");
+	int len = fread(inner, 1, sizeof(inner), f);
+	fclose(f);
+
+	zip_example("arc.zip");
+	static char arc[10000];
+	int arclen = ziplen;
+	memcpy(arc, zip, ziplen);
+
+	zip_start("");
+	zip_add("disk.d64", inner, len, true, 0);
+	zip_add("arc.zip", arc, arclen, true, 0);
+	zip_end("outer.zip", "", 0);
+
+	mu_assert_info_str_eq("list", list("0:outer/"), "[0] disk/ arc/ .");
+	mu_assert_info_str_eq("image in ZIP", get_str("0:outer/disk/file"), "on disk");
+	mu_assert_info_str_eq("ZIP in ZIP", get_str("0:outer/arc/sub/two"), "second");
+	mu_assert_info_str_eq("ZIP in image in ZIP", get_str("0:outer/disk/in/one"), "first");
+	eq("write protected", put_str("0:outer/disk/new", "x") != CBM_ERROR_OK, 1);
+
+	// leave everything open
+	eq("assign", assign("1:=fs:outer.zip/disk.d64"), CBM_ERROR_OK);
+	eq("assign", assign("2:=fs:outer.zip/disk.d64/in.zip/sub"), CBM_ERROR_OK);
+	eq("assign", assign("3:=fs:outer.zip/arc.zip"), CBM_ERROR_OK);
+	eq("cd", run(cmd_chdir, "1:in"), CBM_ERROR_OK);
+	mu_assert_info_str_eq("read", get_str("1:one"), "first");
+	mu_assert_info_str_eq("read", get_str("2:two"), "second");
+	eq("open", open_file(CHAN, FS_OPEN_RD, "", "2:two"), CBM_ERROR_OK);
+	done();
+}
+
+static void zip_damaged() {
+	setup();
+	zip_start("");
+	zip_add("secret", "x", 1, false, 1);
+	zip_str("../../evil", "x");
+	zip_str("/abs//path", "x");
+	zip_str("ok", "good");
+	zip_end("a.zip", "", 0);
+	mu_assert_info_str_eq("list", list("0:a/"), "[0] secret abs/ ok .");
+	eq("encrypted", get("", "0:a/secret"), CBM_ERROR_FILE_TYPE_MISMATCH);
+	mu_assert_info_str_eq("path", get_str("0:a/abs/path"), "x");
+
+	// changed contents
+	zip_start("");
+	zip_add("file", "contents", 8, false, 0);
+	zip_end("b.zip", "", 0);
+	zip[30 + 4 + 2] ^= 1;
+	host_write("b.zip", zip, ziplen);
+	eq("wrong checksum", get("", "0:b/file"), CBM_ERROR_READ);
+
+	// cut off, and random changes. This must not crash
+	zip_example("c.zip");
+	static char orig[10000];
+	int len = ziplen;
+	memcpy(orig, zip, len);
+	for (int i = 4; i < len; i += 3) {
+		host_write("c.zip", orig, i);
+		eq("cut", get("", "0:c.zip/one") != CBM_ERROR_OK, 1);
+	}
+	unsigned int v = 1;
+	for (int i = 0; i < 3000; i++) {
+		memcpy(zip, orig, len);
+		for (int j = 0; j < 1 + i % 4; j++) {
+			v = v * 1103515245 + 12345;
+			int pos = 4 + (v >> 8) % (len - 4);
+			v = v * 1103515245 + 12345;
+			zip[pos] = v >> 16;
+		}
+		host_write("c.zip", zip, len);
+		get("", "0:c.zip/one");
+		get("", "0:c.zip/sub/deep/three");
+		list("0:c.zip/");
+	}
+	done();
+}
+
+// -----------------------------------------------------------------------
+// list of assigned drives
+
+// as in packet FS_GETDRIVE: "<drive>=<location>", relative to the temporary directory
+static const char *get_drive(int first) {
+	static char result[400];
+	char buf[300];
+	char root[200];
+	int len = 0;
+	int rv = cmd_get_drive(first, buf, 252, &len, CHARSET_ASCII);
+	if (rv != CBM_ERROR_OK) {
+		sprintf(result, "error %d", rv);
+		return result;
+	}
+	eq("length", len, FS_GETDRIVE_NAME + (int) strlen(buf + FS_GETDRIVE_NAME) + 1);
+	sprintf(root, "fs:%s", tmpdir);
+	const char *name = buf + FS_GETDRIVE_NAME;
+	bool inroot = !strncmp(name, root, strlen(root));
+	sprintf(result, "%d=%s%s%s", buf[FS_GETDRIVE_DRIVE], inroot ? "~" : "", 
+			inroot ? name + strlen(root) : name, buf[FS_GETDRIVE_FLAGS] ? "..." : "");
+	return result;
+}
+
+static void get_drives() {
+	setup();
+	mkdir("sub", 0755);
+	zip_example("sub/arc.zip");
+	new_image(8, "sub/disk.d64", 174848);
+	eq("into image", put(FS_OPEN_WR, "", "8:in.zip", zip, ziplen), CBM_ERROR_OK);
+
+	eq("assign", assign("2:=fs:sub"), CBM_ERROR_OK);
+	eq("assign", assign("3:=fs:sub/arc.zip"), CBM_ERROR_OK);
+	eq("assign", assign("4:=2:arc/sub/deep"), CBM_ERROR_OK);
+	eq("assign", assign("5:=tcp:localhost"), CBM_ERROR_OK);
+	eq("assign", assign("6:=ftp://localhost"), CBM_ERROR_OK);
+	eq("assign", assign("7:=8:in"), CBM_ERROR_OK);
+	eq("cd", run(cmd_chdir, "0:sub"), CBM_ERROR_OK);
+
+	mu_assert_info_str_eq("current directory does not matter", get_drive(0), "0=~");
+	mu_assert_info_str_eq("skip", get_drive(1), "2=~/sub");
+	mu_assert_info_str_eq("zip", get_drive(3), "3=~/sub/arc.zip");
+	mu_assert_info_str_eq("zip dir", get_drive(4), "4=~/sub/arc.zip/sub/deep");
+	mu_assert_info_str_eq("tcp", get_drive(5), "5=tcp:localhost");
+	mu_assert_info_str_eq("ftp", get_drive(6), "6=ftp:localhost");
+	mu_assert_info_str_eq("zip in image", get_drive(7), "7=~/sub/disk.d64/in.zip");
+	mu_assert_info_str_eq("image", get_drive(8), "8=~/sub/disk.d64");
+	mu_assert_info_str_eq("end", get_drive(9), "error 74");
+	mu_assert_info_str_eq("illegal", get_drive(200), "error 74");
+
+	// what we get can be used in an assign
+	char buf[300] = "9:=";
+	int len;
+	for (int i = 2; i < 9; i++) {
+		if (i == 5 || i == 6) {
+			continue;
+		}
+		eq("get", cmd_get_drive(i, buf + 3 - FS_GETDRIVE_NAME + 0, 252, &len, CHARSET_ASCII), CBM_ERROR_OK);
+		memcpy(buf, "9:=", 3);
+		char *first = strdup(buf + 3);
+		eq(first, assign(buf), CBM_ERROR_OK);
+		eq("get again", cmd_get_drive(9, buf + 10, 252, &len, CHARSET_ASCII), CBM_ERROR_OK);
+		mu_assert_info_str_eq("same", buf + 10 + FS_GETDRIVE_NAME, first);
+		free(first);
+	}
+	// too long
+	eq("get", cmd_get_drive(4, buf, 20, &len, CHARSET_ASCII), CBM_ERROR_OK);
+	eq("cut", buf[FS_GETDRIVE_FLAGS], FS_GETDRIVE_FLAG_CUT);
+	eq("length", len, 20);
+	done();
+}
+
+// -----------------------------------------------------------------------
+// network, with a small server that knows no encryption
+
+static int port;
+
+static pid_t local_server(bool ftp) {
+
+	struct sockaddr_in addr;
+	socklen_t len = sizeof(addr);
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+	int fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (fd < 0 || bind(fd, (struct sockaddr*) &addr, sizeof(addr)) < 0 || listen(fd, 5) < 0
+			|| getsockname(fd, (struct sockaddr*) &addr, &len) < 0) {
+		mu_assert_err("local server", false);
+		return -1;
+	}
+	port = ntohs(addr.sin_port);
+
+	pid_t pid = fork();
+	if (pid != 0) {
+		close(fd);
+		return pid;
+	}
+
+	const char *welcome = "220 Hello\r\n";
+	const char *unknown = "500 Unknown command\r\n";
+	const char *header = "HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n";
+	signal(SIGPIPE, SIG_IGN);
+	alarm(60);
+	for (;;) {
+		char buf[2000];
+		ssize_t l = 0;
+		int c = accept(fd, NULL, NULL);
+
+		if (ftp) {
+			l = write(c, welcome, strlen(welcome));
+		}
+		while (l >= 0 && (l = read(c, buf, sizeof(buf))) > 0) {
+			// what has been received
+			FILE *f = fopen("received", "a");
+			fwrite(buf, 1, l, f);
+			fclose(f);
+			if (ftp) {
+				l = write(c, unknown, strlen(unknown));
+				continue;
+			}
+			l = write(c, header, strlen(header));
+			if (l > 0 && !strncmp(buf, "GET", 3)) {
+				// the end of the file comes later than the data
+				for (int i = 0; i < 3 && l > 0; i++) {
+					l = write(c, "data", 4);
+					usleep(150000);
+				}
+			}
+			break;
+		}
+		close(c);
+	}
+}
+
+static void stop_server(pid_t pid) {
+	if (pid > 0) {
+		kill(pid, SIGKILL);
+		waitpid(pid, NULL, 0);
+	}
+}
+
+static bool received(const char *text) {
+	bool found = false;
+	char buf[10000];
+	FILE *f = fopen("received", "r");
+	if (f != NULL) {
+		size_t len = fread(buf, 1, sizeof(buf), f);
+		for (size_t i = 0; i + strlen(text) <= len; i++) {
+			found = found || !memcmp(buf + i, text, strlen(text));
+		}
+		fclose(f);
+	}
+	return found;
+}
+
+static int assign_port(const char *fmt) {
+	char buf[100];
+	snprintf(buf, sizeof(buf), fmt, port);
+	return assign(buf);
+}
+
+static void network() {
+	setup();
+
+	pid_t pid = local_server(true);
+	eq("ftps, but no encryption", assign_port("1:=ftps:joe:secret@127.0.0.1:%d/pub"), CBM_ERROR_INSECURE);
+	mu_assert_err("asked for encryption", received("AUTH "));
+	mu_assert_err("no login without encryption", !received("USER") && !received("PASS"));
+	curl_set_verify(false);
+	eq("same without check", assign_port("1:=ftps:joe:secret@127.0.0.1:%d/pub"), CBM_ERROR_INSECURE);
+	mu_assert_err("still no login", !received("USER") && !received("PASS"));
+	curl_set_verify(true);
+	eq("https, but no encryption", assign_port("1:=https:127.0.0.1:%d/pub"), CBM_ERROR_INSECURE);
+	stop_server(pid);
+	eq("nobody there", assign_port("1:=ftps:127.0.0.1:%d/pub"), CBM_ERROR_DRIVE_NOT_READY);
+	eq("nobody there", assign_port("1:=https:127.0.0.1:%d/pub"), CBM_ERROR_DRIVE_NOT_READY);
+	eq("nobody there", assign_port("1:=sftp:127.0.0.1:%d/pub"), CBM_ERROR_DRIVE_NOT_READY);
+	mu_assert_info_str_eq("not assigned", get_drive(1), "error 74");
+
+	pid = local_server(false);
+	eq("http", assign_port("1:=http:127.0.0.1:%d"), CBM_ERROR_OK);
+	eq("read", get("", "1:file"), CBM_ERROR_OK);
+	eq("length", datalen, 12);
+	mu_assert_info_str_eq("contents", data, "datadatadata");
+	stop_server(pid);
+	done();
+}
+
+// -----------------------------------------------------------------------
 
 int main(int argc, const char *argv[]) {
 
@@ -1221,6 +1725,13 @@ int main(int argc, const char *argv[]) {
 	mu_add("image_rel", image_rel);
 	mu_add("nested", nested);
 	mu_add("typed", typed_files);
+	mu_add("zip_files", zip_files);
+	mu_add("zip_protect", zip_protect);
+	mu_add("zip_drives", zip_drives);
+	mu_add("zip_nested", zip_nested);
+	mu_add("zip_damaged", zip_damaged);
+	mu_add("get_drives", get_drives);
+	mu_add("network", network);
 
 	int rv = mu_run();
 

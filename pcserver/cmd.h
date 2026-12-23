@@ -46,6 +46,14 @@ int cmd_assign_packet(const char *inname, int inlen, charset_t cset);
 int cmd_open_file(int tfd, const char *inname, int namelen, charset_t cset, drive_and_name_t *lastdrv, char *outbuf, int *outlen, int cmd);
 int cmd_read(int tfd, char *outbuf, int *outlen, int *readflag, charset_t outcset, drive_and_name_t *lastdrv);
 int cmd_info(char *outbuf, int *outlen, charset_t outcset);
+
+/**
+ * Get the location that is assigned to the first assigned drive, starting at the number "first".
+ * outbuf is filled as described at FS_GETDRIVE_* in wireformat.h
+ * returns CBM_ERROR_DRIVE_NOT_READY if there are no more drives
+ */
+int cmd_get_drive(int first, char *outbuf, int maxlen, int *outlen, charset_t outcset);
+
 int cmd_write(int tfd, int cmd, const char *indata, int datalen);
 int cmd_position(int tfd, const char *indata, int datalen);
 int cmd_close(int tfd, char *outbuf, int *outlen);

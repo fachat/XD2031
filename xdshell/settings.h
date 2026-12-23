@@ -48,7 +48,10 @@ typedef struct {
 	char *config;
 	char *rundir;
 	char *xcmds;			// separated by spaces
+	char *iec_unit;			// unit number (device address) on the IEC bus
+	char *ieee_unit;		// same for IEEE488
 	bool verbose;
+	bool verify_cert;		// check the certificates of https, ftps and sftp
 
 	char *lastdir;			// where to start the file selector
 	char *drives[NUM_DRIVES];	// location, or NULL if not assigned
@@ -66,6 +69,9 @@ char *xasprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 // replace the string in *var by a copy of value
 void set_str(char **var, const char *value);
+
+// Is this a location on another host, e.g. "ftp:host/path"? The case of the provider name does not matter.
+bool is_remote(const char *loc);
 
 // Path of the default settings file
 char *settings_default_name(void);

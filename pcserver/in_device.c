@@ -53,7 +53,7 @@
 
 
 #define	MAX_OPT_BUFFER_SIZE		16
-#define	RET_BUFFER_SIZE			200
+#define	RET_BUFFER_SIZE			256
 
 
 static void in_device_constructor(const type_t *t, void *o) {
@@ -268,6 +268,17 @@ static void dev_dispatch(char *buf, in_device_t *dt) {
 		cmd_info(retbuf+FSP_DATA, &outlen, dt->charset);
 		retbuf[FSP_CMD] = FS_DATA_EOF;
 		retbuf[FSP_LEN] = FSP_DATA + outlen;
+		break;
+	case FS_GETDRIVE:
+		rv = cmd_get_drive((len > FSP_DATA) ? buf[FSP_DATA] : 0, retbuf+FSP_DATA, 
+					255-FSP_DATA, &outlen, dt->charset);
+		if (rv != CBM_ERROR_OK) {
+			retbuf[FSP_DATA] = rv;
+			retbuf[FSP_LEN] = FSP_DATA + 1;
+		} else {
+			retbuf[FSP_CMD] = FS_DATA_EOF;
+			retbuf[FSP_LEN] = FSP_DATA + outlen;
+		}
 		break;
 	case FS_WRITE:
 	case FS_WRITE_EOF:

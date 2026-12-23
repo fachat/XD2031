@@ -4838,6 +4838,29 @@ static int di_resolve2(const char **pattern, charset_t cset, file_t **inoutdir) 
 
 // ----------------------------------------------------------------------------------
 
+// an image is where its image file is
+static char *di_location(endpoint_t *ep) {
+
+	file_t *imgfp = ((di_endpoint_t*) ep)->Ip;
+
+	return imgfp->handler->location ? imgfp->handler->location(imgfp) : NULL;
+}
+
+// an image in this image
+static char *di_file_location(file_t *fp) {
+
+	char *loc = di_location(fp->endpoint);
+
+	if (loc != NULL) {
+		char *name = conv_name_alloc((const char*) ((File*) fp)->Slot.filename, CHARSET_PETSCII, CHARSET_ASCII);
+		mem_append_str2(&loc, "/", name);
+		mem_free(name);
+	}
+	return loc;
+}
+
+// ----------------------------------------------------------------------------------
+
 // handler for the image direntry in the outer directory
 handler_t di_img_file_handler = {
 	"di_img_file_handler",
@@ -4860,7 +4883,8 @@ handler_t di_img_file_handler = {
 	NULL,			// mkdir not supported
 	NULL,			// rmdir2 not supported
 	NULL,			// move2 a file TODO
-	NULL			// dump
+	NULL,			// dump
+	NULL			// location
 };
 
 // the handler for files within a Disk image
@@ -4885,7 +4909,8 @@ handler_t di_file_handler = {
 	NULL,			// mkdir not supported
 	NULL,			// rmdir2 not supported
 	di_move2,		// move2 a file
-	di_dump_file		// dump
+	di_dump_file,		// dump
+	di_file_location	// location
 };
 
 provider_t di_provider = {
@@ -4900,5 +4925,6 @@ provider_t di_provider = {
 	di_root,		// file_t* (*root)(endpoint_t *ep);  // root directory for the endpoint
 	di_direct,
 	di_format,		// format
-	di_dump			// dump
+	di_dump,		// dump
+	di_location		// location
 };

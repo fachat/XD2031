@@ -71,6 +71,9 @@ static inline const void *rom_read_pointer(const void *p)
 	return *((void**)p);
 }
 
+// ISO C does not allow to convert a data pointer to a function pointer
+#define rom_read_funcptr(addr)	(*(addr))
+
 #define rom_sprintf(s, f, ...) sprintf(s, f, __VA_ARGS__)
 
 #endif
@@ -104,6 +107,7 @@ static inline char *rom_strcat(char *dest, const char *src)
 #define	rom_vsnprintf(s, n, f, ...) vsnprintf(s, n, f, __VA_ARGS__)
 #define	rom_read_byte(addr)	(*(addr))
 #define rom_read_pointer(addr)	(*(addr))
+#define rom_read_funcptr(addr)	(*(addr))
 
 int rom_snprintf(char *buf, int buflen, const char *format, ...);
 
@@ -136,6 +140,7 @@ static inline char *rom_strcat(char *dest, const char *src)
 #define	rom_vsnprintf(s, n, f, ...) vsnprintf_P(s, n, f, __VA_ARGS__)
 #define	rom_read_byte(addr)	pgm_read_byte((addr))
 #define rom_read_pointer(addr)	pgm_read_word((addr))
+#define rom_read_funcptr(addr)	pgm_read_word((addr))
 
 int rom_snprintf(char *buf, int buflen, const char *format, ...);
 

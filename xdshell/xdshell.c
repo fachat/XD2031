@@ -48,6 +48,10 @@ static bool drive_active[NUM_DRIVES];
 static int selected = 0;		// drive that is used by the commands
 static int first_drive = 0;		// first one shown, if there is not enough room
 
+// drives where the server has something else than we have in the settings. This is what the 
+// server has, or an empty string if it is not assigned there.
+static char *conflicts[NUM_DRIVES];
+
 static bool restart_needed = false;	// options have changed
 static bool restart_pending = false;	// start again when the server has ended
 static bool stop_requested = false;	// by the user
@@ -101,35 +105,231 @@ static bool activate_drive(int drive, const char *loc) {
 	return ok;
 }
 
+// the server always starts with the run directory as drive 0
+static bool is_default_drive(const char *loc) {
+
+	char *cwd = settings.rundir[0] ? xstrdup(settings.rundir) : getcwd(NULL, 0);
+	if (cwd == NULL) {
+		return false;
+	}
+	char *path = full_path(cwd, NULL);
+	char *dir = xasprintf("fs:%s", path);
+	bool rv = same_location(dir, loc);
+	free(dir);
+	free(path);
+	free(cwd);
+	return rv;
+}
+
+/*
+ * Compare our drives with those of the server. If only one side has a drive, the other one 
+ * takes it over. If they are different, they are put into the list of conflicts, 
+ * see ask_conflicts()
+ *
+ * When the server has just been started all our drives are still missing there. Otherwise
+ * somebody else has removed them.
+ */
+static void sync_drives(bool startup) {
+
+	char *locs[NUM_DRIVES];
+	bool save = false;
+	int errors = 0;
+	int num_conflicts = 0;
+
+	bool listed = server_get_drives(locs);
+	if (!listed) {
+		ui_message(UI_ERROR, "Can not read the drives: %s", server_error());
+		if (!startup || server_no_answer()) {
+			return;
+		}
+	}
+
+	for (int i = 0; i < NUM_DRIVES; i++) {
+		const char *mine = settings.drives[i];
+		char *loc = locs[i];
+		bool update = false;	// tell the server what we have
+
+		free(conflicts[i]);
+		conflicts[i] = NULL;
+
+		if (startup && i == 0 && (!listed || (loc && is_default_drive(loc) 
+					&& (!mine || !same_location(mine, loc))))) {
+			// not assigned by the user
+			update = true;
+		} else
+		if (mine && loc) {
+			if (same_location(mine, loc)) {
+				set_str(&drive_errors[i], "");
+				drive_active[i] = true;
+			} else {
+				conflicts[i] = xstrdup(loc);
+			}
+		} else
+		if (mine) {
+			// when it did not work before, try again
+			if (startup || !drive_active[i]) {
+				update = true;
+			} else {
+				conflicts[i] = xstrdup("");
+			}
+		} else
+		if (loc) {
+			size_t len = strlen(loc);
+			set_str(&drive_errors[i], "");
+			if (len < 3 || strcmp(loc + len - 3, "...")) {
+				set_str(&settings.drives[i], loc);
+				drive_active[i] = true;
+				save = true;
+			}
+		} else {
+			drive_active[i] = false;
+		}
+
+		if (update) {
+			if (errors && server_no_answer()) {
+				// do not wait for each of the drives
+				set_str(&drive_errors[i], server_error());
+				errors++;
+			} else
+			if (!activate_drive(i, mine)) {
+				errors++;
+			}
+		}
+		if (conflicts[i]) {
+			num_conflicts++;
+		}
+		free(loc);
+	}
+	if (errors) {
+		ui_message(UI_ERROR, "%d drive(s) could not be assigned", errors);
+	} else
+	if (!startup && num_conflicts == 0) {
+		ui_message(UI_OK, "The drives are up to date");
+	}
+	if (save) {
+		save_settings(&settings);
+	}
+}
+
+static void draw_conflict(void *data, int y, int height) {
+
+	int drive = *(int*)data;
+
+	(void) height;
+	if (conflicts[drive] == NULL) {
+		// the server has ended in the meantime
+		return;
+	}
+	char *text = xasprintf("Drive %d is assigned differently in the server:", drive);
+	ui_text(y + 1, 1, COLS - 1, text, UI_WARN, false, false);
+	free(text);
+
+	const char *mine = settings.drives[drive] ? location_text(settings.drives[drive]) : "-";
+	ui_text(y + 3, 1, 10, "xdshell:", UI_NORMAL, false, false);
+	ui_text(y + 3, 11, COLS - 11, mine, UI_NORMAL, false, true);
+	ui_text(y + 4, 1, 10, "Server:", UI_NORMAL, false, false);
+	ui_text(y + 4, 11, COLS - 11, conflicts[drive][0] ? location_text(conflicts[drive]) : "(not assigned)", 
+				UI_NORMAL, false, true);
+
+	ui_text(y + 6, 1, COLS - 1, "r  replace the drive in xdshell by the one of the server", UI_NORMAL, false, false);
+	ui_text(y + 7, 1, COLS - 1, "i  ignore the server, and assign the drive of xdshell again", UI_NORMAL, false, false);
+	ui_text(y + 8, 1, COLS - 1, "R, I  same for all drives", UI_NORMAL, false, false);
+}
+
+/*
+ * ask for each of the conflicts what to do with it
+ */
+static void ask_conflicts(void) {
+
+	int drive;
+	int all = 0;
+	int replaced = 0;
+	int ignored = 0;
+	int errors = 0;
+	screen_t scr = { " Assigned drives", "r replace  i ignore  R replace all  I,Esc ignore all", 
+				draw_conflict, &drive, NULL };
+
+	ui_push(&scr);
+	for (drive = 0; drive < NUM_DRIVES; drive++) {
+
+		int key = all;
+		while (conflicts[drive] && key != 'r' && key != 'i') {
+			key = ui_getkey();
+			if (ui_quit()) {
+				ui_pop();
+				return;
+			}
+			if (key == 'R') {
+				key = all = 'r';
+			}
+			if (key == 'I' || key == UI_KEY_ESC) {
+				key = all = 'i';
+			}
+		}
+		if (conflicts[drive] == NULL) {
+			continue;
+		}
+		size_t len = strlen(conflicts[drive]);
+
+		if (key == 'i') {
+			if (activate_drive(drive, settings.drives[drive])) {
+				ignored++;
+			} else {
+				errors++;
+			}
+		} else
+		if (len > 3 && !strcmp(conflicts[drive] + len - 3, "...")) {
+			set_str(&drive_errors[drive], "The location in the server is too long");
+			errors++;
+		} else {
+			set_str(&drive_errors[drive], "");
+			drive_active[drive] = (len > 0);
+			if (len > 0) {
+				set_str(&settings.drives[drive], conflicts[drive]);
+			} else {
+				free(settings.drives[drive]);
+				settings.drives[drive] = NULL;
+			}
+			replaced++;
+		}
+		free(conflicts[drive]);
+		conflicts[drive] = NULL;
+	}
+	ui_pop();
+
+	if (errors) {
+		ui_message(UI_ERROR, "%d replaced, %d ignored, %d failed", replaced, ignored, errors);
+	} else {
+		ui_message(UI_OK, "%d replaced, %d ignored", replaced, ignored);
+	}
+	if (replaced) {
+		save_settings(&settings);
+	}
+}
+
+static bool have_conflicts(void) {
+	for (int i = 0; i < NUM_DRIVES; i++) {
+		if (conflicts[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // called while waiting for a key
 static bool idle(void) {
 
 	int ev = server_tick();
 
 	if (ev & SRV_EV_READY) {
-		int errors = 0;
-		for (int i = 0; i < NUM_DRIVES; i++) {
-			// The server always assigns the run directory to drive 0, 
-			// so un-assign it if it is not in our list
-			if (settings.drives[i] || i == 0) {
-				if (errors && server_no_answer()) {
-					// do not wait for each of the drives
-					set_str(&drive_errors[i], server_error());
-					errors++;
-				} else
-				if (!activate_drive(i, settings.drives[i])) {
-					errors++;
-				}
-			}
-		}
-		if (errors) {
-			ui_message(UI_ERROR, "%d drive(s) could not be assigned", errors);
-		}
+		sync_drives(true);
 	}
 	if (ev & SRV_EV_EXIT) {
 		for (int i = 0; i < NUM_DRIVES; i++) {
 			set_str(&drive_errors[i], "");
 			drive_active[i] = false;
+			free(conflicts[i]);
+			conflicts[i] = NULL;
 		}
 		if (restart_pending) {
 			start_server();
@@ -277,7 +477,7 @@ static void show_log(void) {
 // ----------------------------------------------------------------------------
 // options
 
-enum { OPT_TEXT, OPT_PATH, OPT_FLAG };
+enum { OPT_TEXT, OPT_PATH, OPT_FLAG, OPT_DEVICE, OPT_UNIT };
 
 typedef struct {
 	const char *name;
@@ -285,25 +485,34 @@ typedef struct {
 	char **value;
 	const char *deflt;	// what an empty value means
 	const char *help;
+	bool *flag;		// for OPT_FLAG, with the name of the option in the server
+	const char *cmd;
 } option_t;
 
 static const option_t options[] = {
-	{ "Device",		OPT_TEXT, &settings.device,	"auto",
-		"Serial device, 'auto' to search for it, or 'none'" },
+	{ "Device",		OPT_DEVICE, &settings.device,	"auto",
+		"Serial device, 'auto' to search for it, or 'none'", NULL, NULL },
+	{ "IEC unit",		OPT_UNIT, &settings.iec_unit,	"8 (default of the device)",
+		"Unit number on the IEC bus, 4-30. Empty: leave it as it is set in the device", NULL, NULL },
+	{ "IEEE488 unit",	OPT_UNIT, &settings.ieee_unit,	"8 (default of the device)",
+		"Unit number on the IEEE488 bus, 4-30. Empty: leave it as it is set in the device", NULL, NULL },
 	{ "Run directory",	OPT_PATH, &settings.rundir,	"(no limit)",
-		"Hard limit: files outside of this directory can not be accessed" },
+		"Hard limit: files outside of this directory can not be accessed", NULL, NULL },
 	{ "X-commands",		OPT_TEXT, &settings.xcmds,	"(none)",
-		"Sent to the device, separated by spaces, e.g. 'iec:U=9 ieee:U=8'" },
+		"Sent to the device, separated by spaces, e.g. 'iec:*=+ ieee:E=-'", NULL, NULL },
 	{ "Verbose",		OPT_FLAG, NULL,			NULL,
-		"More log output. Changes at once, no restart needed" },
+		"More log output. Changes at once, no restart needed", &settings.verbose, "verbose" },
+	{ "Check certs",	OPT_FLAG, NULL,			NULL,
+		"Off: https, ftps and sftp accept every host, e.g. with a self-signed certificate",
+		&settings.verify_cert, "verify-cert" },
 	{ "Socket",		OPT_PATH, &settings.socket,	"(use device)",
-		"Socket to use instead of the device" },
+		"Socket to use instead of the device", NULL, NULL },
 	{ "Tools socket",	OPT_PATH, &settings.tools,	"~/.xdtools",
-		"Socket for xdcmd, also used by this shell" },
+		"Socket for xdcmd, also used by this shell", NULL, NULL },
 	{ "Server config",	OPT_PATH, &settings.config,	"(none)",
-		"Read by the server at start. Drives assigned there are not shown here" },
+		"Read by the server at start, e.g. ~/.xdconfig", NULL, NULL },
 	{ "Server program",	OPT_PATH, &settings.server,	"(search)",
-		"Path of the xdserver program" },
+		"Path of the xdserver program", NULL, NULL },
 };
 #define	NUM_OPTIONS	((int)(sizeof(options) / sizeof(options[0])))
 
@@ -317,7 +526,7 @@ static void draw_options(void *data, int y, int height) {
 		bool dim = false;
 
 		if (o->type == OPT_FLAG) {
-			value = settings.verbose ? "on" : "off";
+			value = *o->flag ? "on" : "off";
 		} else {
 			value = *o->value;
 			if (*value == 0) {
@@ -336,15 +545,29 @@ static void draw_options(void *data, int y, int height) {
 static void change_option(const option_t *o) {
 
 	if (o->type == OPT_FLAG) {
-		settings.verbose = !settings.verbose;
-		server_command(settings.verbose ? "verbose" : "no-verbose");
+		*o->flag = !*o->flag;
+		char *cmd = xasprintf("%s%s", *o->flag ? "" : "no-", o->cmd);
+		server_command(cmd);
+		free(cmd);
 		save_settings(&settings);
 		return;
 	}
 
-	char *value = ui_edit(o->name, *o->value);
+	char *value = (o->type == OPT_DEVICE) ? select_device(*o->value) : ui_edit(o->name, *o->value);
 	if (value == NULL) {
 		return;
+	}
+	if (o->type == OPT_UNIT && value[0]) {
+		char *end;
+		long unit = strtol(value, &end, 10);
+		if (*end || unit < 4 || unit > 30) {
+			ui_message(UI_ERROR, "The unit number must be between 4 and 30");
+			free(value);
+			return;
+		}
+		// without additional zeros or blanks
+		free(value);
+		value = xasprintf("%ld", unit);
 	}
 	if (o->type == OPT_PATH && value[0]) {
 		// The server changes into the run directory, so it needs absolute paths
@@ -366,13 +589,13 @@ static void change_option(const option_t *o) {
 static void edit_options(void) {
 
 	int pos = 0;
-	screen_t scr = { " Options", "Up/Down move  Return change  R restart server  Esc back", draw_options, &pos, NULL };
+	screen_t scr = { " Options", "Up/Down move  Return change  R restart server  Esc/Left back", draw_options, &pos, NULL };
 
 	ui_push(&scr);
 	for (;;) {
 		int key = ui_getkey();
 
-		if (key == UI_KEY_ESC || key == 'q' || key == 'o') {
+		if (key == UI_KEY_ESC || key == KEY_LEFT || key == 'q' || key == 'o') {
 			break;
 		}
 		if (ui_list_key(key, &pos, NUM_OPTIONS)) {
@@ -421,7 +644,7 @@ static void console_assign(const char *par) {
 		return;
 	}
 
-	static const char *providers[] = { "fs", "ftp", "http", "tcp", NULL };
+	static const char *providers[] = { "fs", "ftp", "ftps", "sftp", "http", "https", "tcp", NULL };
 
 	int drive = par[0] - '0';
 	const char *prov = par + 2;
@@ -448,7 +671,7 @@ static void console_assign(const char *par) {
 		loc = xasprintf("fs:%s", full);
 		free(full);
 	} else {
-		loc = xasprintf("%.*s:%s", provlen, prov, path);
+		loc = clean_location(xasprintf("%.*s:%s", provlen, prov, path));
 	}
 	assign_location(drive, loc);
 	free(loc);
@@ -495,6 +718,10 @@ static void console(void) {
 		if (!strcmp(cmd, "no-verbose")) {
 			settings.verbose = false;
 			save_settings(&settings);
+		} else
+		if (!strcmp(cmd, "verify-cert") || !strcmp(cmd, "V") || !strcmp(cmd, "no-verify-cert")) {
+			settings.verify_cert = (*cmd != 'n');
+			save_settings(&settings);
 		}
 		server_command(cmd);
 		// Some commands do not flush their output, but reading the next line does
@@ -506,7 +733,7 @@ static void console(void) {
 // ----------------------------------------------------------------------------
 // main screen
 
-#define	MAIN_KEYS(s)	"0-9 drive  a assign  u unassign  f favs  o opts  s " s "  : cmd  l log  q quit"
+#define	MAIN_KEYS(s)	"0-9 drive  a assign  u unassign  r refresh  f favs  o opts  s " s "  : cmd  l log  q quit"
 
 static void draw_main(void *data, int y, int height);
 
@@ -592,6 +819,11 @@ static void main_loop(void) {
 
 	while (!ui_quit()) {
 
+		if (have_conflicts()) {
+			ask_conflicts();
+			continue;
+		}
+
 		int key = ui_getkey();
 
 		if (ui_list_key(key, &selected, NUM_DRIVES)) {
@@ -607,6 +839,13 @@ static void main_loop(void) {
 			break;
 		case 'u':
 			unassign(selected);
+			break;
+		case 'r':
+			if (server_state() == SRV_RUNNING) {
+				sync_drives(false);
+			} else {
+				ui_message(UI_ERROR, "The server is not running");
+			}
 			break;
 		case 'f':
 			edit_favorites(&settings);
@@ -764,6 +1003,7 @@ int main(int argc, char *argv[]) {
 	free(default_server);
 	for (int i = 0; i < NUM_DRIVES; i++) {
 		free(drive_errors[i]);
+		free(conflicts[i]);
 	}
 	return 0;
 }

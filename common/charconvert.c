@@ -172,7 +172,7 @@ charconv_t cconv_converter(charset_t from, charset_t to) {
 	if (to < 0 || to >= NUM_OF_CHARSETS) {
 		return cconv_identity;
 	}
-	return (charconv_t) rom_read_pointer(&convtable[from][to].conv);
+	return (charconv_t) rom_read_funcptr(&convtable[from][to].conv);
 }
 
 // get a comparator between charsets

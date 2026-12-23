@@ -62,6 +62,14 @@ void server_command(const char *cmd);
 // returns false on error, see server_error()
 bool server_assign(int drive, const char *loc);
 
+// Read the locations of all assigned drives. They are NULL when not assigned, otherwise to be freed
+// by the caller. A location that is not completely known ends with "..."
+// returns false on error, see server_error()
+bool server_get_drives(char *locs[NUM_DRIVES]);
+
+// Check if two locations are the same, even if written in a different way
+bool same_location(const char *loc1, const char *loc2);
+
 // Text for the last problem
 const char *server_error(void);
 

@@ -500,7 +500,7 @@ bool dirwalk(di_t *di, bool *weak, char *filemask, void *common,
       if (lba < 0)
       {
          log_error("Illegal track or sector (t=%d, s=%d), aborting dir walk\n", t, s);
-         faulty++;
+         faulty = true;
          break;
       }
 
@@ -578,6 +578,7 @@ static bool catalog_file(di_t *di, bool *weak, file_t *f, void *common) {
       case 2: // PRG
          p = di->image + di->di.LBA(f->start_track, f->start_sector) * 256 + 2;
          load_addr = p[0] | p[1] << 8;
+         // falls through
       case 1: // SEQ
       case 3: // USR
          if   (load_addr > 0) printf(" $%04X ", load_addr);

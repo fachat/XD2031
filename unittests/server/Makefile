@@ -7,7 +7,7 @@ SERVER=../../pcserver
 # note: "-I.." must be last, as its config.h is for the firmware
 INCLUDES=-I$(SERVER) -I$(SERVER)/util -I$(SERVER)/os -I$(SERVER)/handler -I$(SERVER)/posix -I../../common -I..
 CFLAGS=-g -std=gnu11 -Wall -funsigned-char -DSERVER -fsanitize=address,undefined
-LIBS=-lncurses -lcurl
+LIBS=-lncurses -lcurl -lz
 
 SRC=$(filter-out $(SERVER)/xdserver.c, $(wildcard $(SERVER)/*.c)) $(wildcard $(SERVER)/util/*.c) \
 	$(wildcard $(SERVER)/os/*.c) $(wildcard $(SERVER)/handler/*.c) $(wildcard $(SERVER)/posix/*.c) \

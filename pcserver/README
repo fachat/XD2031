@@ -13,7 +13,8 @@ Just type
 	make
 
 on a Linux box with gcc installed. You need to have "libcurl" installed
-for the FTP and HTTP protocol support.
+for the FTP(S), SFTP and HTTP(S) protocol support, and "zlib" for ZIP files (on Debian or
+Ubuntu the packages "libcurl4-openssl-dev" and "zlib1g-dev").
 
 Note that you may need to enter your sudo password to allow to Setuid the
 executables and chown them to root. 

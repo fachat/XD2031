@@ -39,7 +39,6 @@
 int cmd_rm_int(int sockfd, int argc, const char *argv[], int isrmdir) {
 
 	int rv = CBM_ERROR_OK;
-	int scratched = 0;
 
 	int p = 0;
 
@@ -81,6 +80,8 @@ int cmd_rm_int(int sockfd, int argc, const char *argv[], int isrmdir) {
 					log_cbmerr(buf[FSP_DATA], 0, 0);
 				}
 			}
+		} else {
+			rv = CBM_ERROR_FAULT;
 		}
 	}
 

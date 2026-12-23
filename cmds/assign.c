@@ -22,6 +22,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <unistd.h>
 
 #include "os.h"
@@ -33,8 +34,7 @@
 #include "cerrno.h"
 
 
-// Make directory command code
-
+// Assign drives, and list what is assigned
 
 int cmd_assign(int sockfd, int argc, const char *argv[]) {
 
@@ -83,3 +83,52 @@ int cmd_assign(int sockfd, int argc, const char *argv[]) {
 	return rv;
 }
 
+
+// --------------------------------------------------------------------------
+
+int cmd_drives(int sockfd, int argc, const char *argv[]) {
+
+	(void) argv;
+
+	int rv = CBM_ERROR_OK;
+	int drive = 0;
+	uint8_t *buf = mem_alloc_c(256, "msg buffer");
+
+	if (argc > 0) {
+		log_error("Too many parameters!\n");
+		mem_free(buf);
+		return CBM_ERROR_SYNTAX_INVAL;
+	}
+
+	while (rv == CBM_ERROR_OK) {
+
+		// each reply is the next assigned drive
+		uint8_t req[FSP_DATA + 1];
+		req[FSP_CMD] = FS_GETDRIVE;
+		req[FSP_LEN] = sizeof(req);
+		req[FSP_FD] = 0;
+		req[FSP_DATA] = drive;
+
+		if (send_packet(sockfd, req, sizeof(req)) < 0 || recv_packet(sockfd, buf, 256) <= FSP_DATA) {
+			log_error("Problem talking to the server\n");
+			rv = CBM_ERROR_FAULT;
+		} else
+		if (buf[FSP_CMD] == FS_DATA_EOF) {
+			uint8_t *data = buf + FSP_DATA;
+			printf("%d:=%s%s\n", data[FS_GETDRIVE_DRIVE], data + FS_GETDRIVE_NAME,
+				(data[FS_GETDRIVE_FLAGS] & FS_GETDRIVE_FLAG_CUT) ? "..." : "");
+			drive = data[FS_GETDRIVE_DRIVE] + 1;
+		} else
+		if (buf[FSP_DATA] == CBM_ERROR_DRIVE_NOT_READY) {
+			// no more drives
+			break;
+		} else {
+			// older servers do not know this command
+			log_error("Error reading the drives: %d\n", buf[FSP_DATA]);
+			rv = buf[FSP_DATA];
+		}
+	}
+	mem_free(buf);
+
+	return rv;
+}

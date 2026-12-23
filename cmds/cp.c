@@ -53,19 +53,22 @@ int cmd_copy(int sockfd, int argc, const char *argv[]) {
 	uint8_t *buf = mem_alloc_c(BUFLEN+1, "msg buffer");
 	uint8_t pkgfd = 0;
 
-	uint8_t *name1 = mem_alloc_c(BUFLEN+1, "parse buffer");
-	uint8_t *name2 = mem_alloc_c(BUFLEN+1, "parse buffer");
+	// The names are parsed in-place, and nameinfo then points into the buffer. So each 
+	// parameter needs its own one until the command has been sent
+	uint8_t *names = mem_alloc_c(argc * (BUFLEN+1), "parse buffer");
 	nameinfo_t ninfo1;
 	nameinfo_t ninfo2;
 
 	nameinfo_init(&ninfo1);
 
-        // note that parse_filename parses in-place, nameinfo then points to name buffer
-        strncpy((char*)name1, argv[0], BUFLEN);
-        name1[BUFLEN] = 0;
+	for (int i = 0; i < argc; i++) {
+		uint8_t *name = names + i * (BUFLEN+1);
+		strncpy((char*)name, argv[i], BUFLEN);
+		name[BUFLEN] = 0;
+	}
 
 	if (argc == 1) {
-        	parse_cmd_pars(name1, strlen((const char*)name1), CMD_COPY, &ninfo1);
+        	parse_cmd_pars(names, strlen((const char*)names), CMD_COPY, &ninfo1);
 		if (ninfo1.cmd != CMD_COPY) {
 			rv = CBM_ERROR_SYNTAX_NONAME;
 		} else
@@ -77,8 +80,9 @@ int cmd_copy(int sockfd, int argc, const char *argv[]) {
 	} else {
 		// argc is larger than 1
 		for (int i = 0; i < argc; i++) {
+			uint8_t *name = names + i * (BUFLEN+1);
 			nameinfo_init(&ninfo2);
-       			parse_cmd_pars(argv[i], strlen(argv[i]), FS_OPEN_RD, &ninfo2);
+       			parse_cmd_pars(name, strlen((const char*)name), FS_OPEN_RD, &ninfo2);
 
 			if (ninfo2.num_files != 1) {
        	        		log_error("Wrong number of parameters!\n");
@@ -112,8 +116,7 @@ int cmd_copy(int sockfd, int argc, const char *argv[]) {
 		log_error("Problem sending open\n");
 	}
 	mem_free(buf);
-	mem_free(name1);
-	mem_free(name2);
+	mem_free(names);
 	return rv;
 
 }

@@ -37,7 +37,35 @@
 // helpers
 
 const char *location_text(const char *loc) {
-	return strncmp(loc, "fs:", 3) ? loc : loc + 3;
+
+	static char *url = NULL;
+
+	if (!strncmp(loc, "fs:", 3)) {
+		return loc + 3;
+	}
+	const char *path = strchr(loc, ':');
+	if (path == NULL) {
+		return loc;
+	}
+	// in the usual form of an URL
+	free(url);
+	url = xasprintf("%.*s://%s", (int)(path - loc), loc, path + 1);
+	return url;
+}
+
+char *clean_location(char *loc) {
+
+	char *path = strchr(loc, ':');
+
+	if (path != NULL && strncmp(loc, "fs:", 3)) {
+		path++;
+		size_t skip = strspn(path, "/");
+		memmove(path, path + skip, strlen(path + skip) + 1);
+		for (size_t l = strlen(path); l > 0 && path[l - 1] == '/'; l--) {
+			path[l - 1] = 0;
+		}
+	}
+	return loc;
 }
 
 static bool is_dir(const char *path) {
@@ -96,6 +124,10 @@ typedef struct {
 	bool digits;
 } listview_t;
 
+// The file selector is used to add a favorite. Then the favorites can not be edited from there, as 
+// this would change the list that is already shown
+static bool adding_favorite = false;
+
 static void draw_list(void *data, int y, int height) {
 
 	listview_t *v = data;
@@ -119,14 +151,18 @@ static void draw_list(void *data, int y, int height) {
 	}
 }
 
-char *select_from_list(const char *title, const loclist_t *list) {
+/*
+ * Show a list to select from it and/or to edit it. Only the favorites can be edited.
+ * Returns the selected location or NULL.
+ */
+static char *show_list(settings_t *s, screen_t *scr, loclist_t *list, bool select, bool edit) {
 
 	listview_t v = { list, 0, 0, true };
-	screen_t scr = { title, "Up/Down,Return select  0-9 select directly  Left,Esc back", draw_list, &v, NULL };
-	int sel = -1;
+	char *result = NULL;
 
-	ui_push(&scr);
-	for (;;) {
+	scr->data = &v;
+	ui_push(scr);
+	while (result == NULL) {
 		int key = ui_getkey();
 
 		if (key == UI_KEY_ESC || key == KEY_LEFT || key == 'q') {
@@ -135,37 +171,13 @@ char *select_from_list(const char *title, const loclist_t *list) {
 		if (ui_list_key(key, &v.pos, list->num)) {
 			continue;
 		}
-		if (key == UI_KEY_RETURN && list->num > 0) {
-			sel = v.pos;
-			break;
+		if (select && key == UI_KEY_RETURN && list->num > 0) {
+			result = xstrdup(list->loc[v.pos]);
 		}
-		if (key >= '0' && key <= '9' && key - '0' < list->num) {
-			sel = key - '0';
-			break;
+		if (select && key >= '0' && key <= '9' && key - '0' < list->num) {
+			result = xstrdup(list->loc[key - '0']);
 		}
-	}
-	ui_pop();
-
-	return sel < 0 ? NULL : xstrdup(list->loc[sel]);
-}
-
-void edit_favorites(settings_t *s) {
-
-	loclist_t *list = &s->favorites;
-	listview_t v = { list, 0, 0, true };
-	screen_t scr = { " Favorites", "Up/Down move  d delete  n new  Left,Esc back", draw_list, &v, NULL };
-
-	ui_push(&scr);
-	for (;;) {
-		int key = ui_getkey();
-
-		if (key == UI_KEY_ESC || key == KEY_LEFT || key == 'q') {
-			break;
-		}
-		if (ui_list_key(key, &v.pos, list->num)) {
-			continue;
-		}
-		if (key == 'd' && list->num > 0) {
+		if (edit && key == 'd' && list->num > 0) {
 			ui_message(UI_NORMAL, "Deleted %s", location_text(list->loc[v.pos]));
 			loclist_remove(list, v.pos);
 			if (v.pos > 0 && v.pos >= list->num) {
@@ -173,8 +185,10 @@ void edit_favorites(settings_t *s) {
 			}
 			save_settings(s);
 		}
-		if (key == 'n') {
+		if (edit && key == 'n') {
+			adding_favorite = true;
 			char *loc = select_file(s, " New favorite", NULL);
+			adding_favorite = false;
 			if (loc != NULL) {
 				if (!loclist_add(list, loc)) {
 					ui_message(UI_WARN, "Already in the list: %s", location_text(loc));
@@ -186,6 +200,26 @@ void edit_favorites(settings_t *s) {
 		}
 	}
 	ui_pop();
+	return result;
+}
+
+static char *select_recent(settings_t *s) {
+	screen_t scr = { " Recent locations", "Up/Down,Return select  0-9 select directly  Left,Esc back",
+			draw_list, NULL, NULL };
+	return show_list(s, &scr, &s->recent, true, false);
+}
+
+static char *select_favorite(settings_t *s) {
+	screen_t scr = { " Favorites", adding_favorite 
+				? "Up/Down,Return select  0-9 select directly  Left,Esc back"
+				: "Up/Down,Return select  0-9 select directly  d delete  n new  Left,Esc back",
+			draw_list, NULL, NULL };
+	return show_list(s, &scr, &s->favorites, true, !adding_favorite);
+}
+
+void edit_favorites(settings_t *s) {
+	screen_t scr = { " Favorites", "Up/Down move  d delete  n new  Left,Esc back", draw_list, NULL, NULL };
+	show_list(s, &scr, &s->favorites, false, true);
 }
 
 // ----------------------------------------------------------------------------
@@ -194,6 +228,7 @@ void edit_favorites(settings_t *s) {
 typedef struct {
 	char *name;
 	bool isdir;
+	bool special;		// not a file, but another value to select
 } entry_t;
 
 typedef struct {
@@ -204,6 +239,7 @@ typedef struct {
 	int top;
 	bool hidden;		// show hidden files
 	char *limit;		// run directory, or NULL
+	bool devices;		// select a serial device
 } fileview_t;
 
 static void clear_entries(fileview_t *v) {
@@ -222,6 +258,7 @@ static void add_entry(fileview_t *v, const char *name, bool isdir) {
 	}
 	v->entries[v->num].name = xstrdup(name);
 	v->entries[v->num].isdir = isdir;
+	v->entries[v->num].special = false;
 	v->num++;
 }
 
@@ -236,9 +273,35 @@ static int compare_entries(const void *a, const void *b) {
 	return rv ? rv : strcmp(e1->name, e2->name);
 }
 
-// same check as in di_wrap2() in the server
+// when selecting a device there are only a few of them, but many directories
+static int compare_devices(const void *a, const void *b) {
+	bool dir1 = ((const entry_t*) a)->isdir;
+	bool dir2 = ((const entry_t*) b)->isdir;
+	return (dir1 != dir2) ? dir1 - dir2 : compare_entries(a, b);
+}
+
+// devices that are shown without asking for all of them
+static bool is_usual_device(const char *dir, const char *name) {
+
+	static const char *prefixes[] = { "ttyUSB", "ttyACM", "ttyAMA", "cu.usb", "rfcomm", NULL };
+
+	if (!strncmp(dir, "/dev/serial/", 12)) {
+		return true;
+	}
+	for (int i = 0; prefixes[i]; i++) {
+		if (!strncmp(name, prefixes[i], strlen(prefixes[i]))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// same check as in di_wrap2() and zip_wrap() in the server
 static bool is_image(const char *name) {
 	size_t l = strlen(name);
+	if (l > 4 && !strcasecmp(name + l - 4, ".zip")) {
+		return true;
+	}
 	return l >= 4 && name[l - 4] == '.' && (name[l - 3] == 'd' || name[l - 3] == 'D')
 		&& isdigit((unsigned char)name[l - 2]) && isdigit((unsigned char)name[l - 1]);
 }
@@ -266,7 +329,15 @@ static bool read_dir(fileview_t *v, const char *path, const char *select) {
 	v->pos = 0;
 	v->top = 0;
 
-	add_entry(v, ".", true);
+	if (!v->devices) {
+		add_entry(v, ".", true);
+	} else
+	if (!strcmp(newdir, "/dev")) {
+		add_entry(v, "auto", false);
+		add_entry(v, "none", false);
+		v->entries[0].special = true;
+		v->entries[1].special = true;
+	}
 	if (strcmp(newdir, "/") && !(v->limit && !strcmp(newdir, v->limit))) {
 		add_entry(v, "..", true);
 	}
@@ -288,7 +359,8 @@ static bool read_dir(fileview_t *v, const char *path, const char *select) {
 			if (S_ISDIR(st.st_mode)) {
 				add_entry(v, de->d_name, true);
 			} else
-			if (S_ISREG(st.st_mode) && is_image(de->d_name)) {
+			if (v->devices ? (S_ISCHR(st.st_mode) && (v->hidden || is_usual_device(newdir, de->d_name)))
+					: (S_ISREG(st.st_mode) && is_image(de->d_name))) {
 				add_entry(v, de->d_name, false);
 			}
 		}
@@ -296,7 +368,8 @@ static bool read_dir(fileview_t *v, const char *path, const char *select) {
 	}
 	closedir(d);
 
-	qsort(v->entries + fixed, v->num - fixed, sizeof(entry_t), compare_entries);
+	qsort(v->entries + fixed, v->num - fixed, sizeof(entry_t), 
+			v->devices ? compare_devices : compare_entries);
 
 	for (int i = 0; sel && i < v->num; i++) {
 		if (!strcmp(v->entries[i].name, sel)) {
@@ -322,6 +395,10 @@ static void draw_files(void *data, int y, int height) {
 		char *text;
 		if (!strcmp(e->name, ".")) {
 			text = xstrdup("[ use this directory ]");
+		} else
+		if (e->special) {
+			text = xstrdup(!strcmp(e->name, "auto") ? "[ auto: search for the device ]" 
+					: "[ none: run without a device ]");
 		} else {
 			text = xasprintf("%s%s", e->name, e->isdir ? "/" : "");
 		}
@@ -335,7 +412,11 @@ static void draw_files(void *data, int y, int height) {
 
 static void go_up(fileview_t *v) {
 
-	if (v->num > 1 && !strcmp(v->entries[1].name, "..")) {
+	bool has_parent = false;
+	for (int i = 0; i < v->num && i < 3; i++) {
+		has_parent = has_parent || !strcmp(v->entries[i].name, "..");
+	}
+	if (has_parent) {
 		char *up = parent_of(v->dir);
 		// put the cursor on the directory we are coming from
 		char *name = xstrdup(strrchr(v->dir, '/') + 1);
@@ -347,9 +428,7 @@ static void go_up(fileview_t *v) {
 
 static char *enter_location(fileview_t *v) {
 
-	static const char *providers[] = { "ftp:", "http:", "tcp:", NULL };
-
-	char *in = ui_edit("Path, or ftp:host/path, http:host/path, tcp:host", "");
+	char *in = ui_edit("Path, URL, or tcp:host", "");
 	char *loc = NULL;
 
 	if (in == NULL) {
@@ -359,20 +438,46 @@ static char *enter_location(fileview_t *v) {
 		free(in);
 		return NULL;
 	}
-	for (int i = 0; providers[i]; i++) {
-		size_t len = strlen(providers[i]);
-		if (!strncasecmp(in, providers[i], len) && in[len]) {
-			loc = xstrdup(in);
+	if ((is_remote(in) || !strncasecmp(in, "tcp:", 4)) && strchr(in, ':')[1]) {
+		for (char *p = in; *p != ':'; p++) {
+			*p = tolower((unsigned char)*p);
 		}
+		loc = clean_location(xstrdup(in));
 	}
 	if (loc == NULL) {
 		char *path = full_path(strncmp(in, "fs:", 3) ? in : in + 3, v->dir);
-		if (access(path, F_OK) < 0) {
+		// ENOTDIR: may be a path in a ZIP file or disk image
+		if (access(path, F_OK) < 0 && errno != ENOTDIR) {
 			ui_message(UI_ERROR, "%s: %s", path, strerror(errno));
 		} else {
 			loc = xasprintf("fs:%s", path);
 		}
 		free(path);
+	}
+	free(in);
+	return loc;
+}
+
+static char *enter_url(void) {
+
+	char *in = ui_edit("URL", "ftp://");
+	char *loc = NULL;
+
+	if (in == NULL) {
+		return NULL;
+	}
+	if (!is_remote(in) || strncmp(strchr(in, ':'), "://", 3)) {
+		ui_message(UI_ERROR, "Only ftp://, ftps://, sftp://, http:// and https:// are supported");
+	} else {
+		for (char *p = in; *p != ':'; p++) {
+			*p = tolower((unsigned char)*p);
+		}
+		loc = clean_location(xstrdup(in));
+		if (loc[strlen(loc) - 1] == ':') {
+			ui_message(UI_ERROR, "There is no host name in the URL");
+			free(loc);
+			loc = NULL;
+		}
 	}
 	free(in);
 	return loc;
@@ -392,13 +497,127 @@ static bool open_start(fileview_t *v, const char *path) {
 	return is_dir(path) && read_dir(v, path, NULL);
 }
 
+/*
+ * Let the user select something. s is NULL when selecting a device.
+ * Frees the contents of the view, except for the limit
+ */
+static char *run_selector(fileview_t *v, screen_t *scr, settings_t *s) {
+
+	char *result = NULL;
+
+	ui_push(scr);
+	while (result == NULL) {
+
+		int key = ui_getkey();
+		entry_t *e = &v->entries[v->pos];
+
+		if (key == UI_KEY_ESC || key == 'q') {
+			break;
+		}
+		if (ui_list_key(key, &v->pos, v->num)) {
+			continue;
+		}
+
+		bool select = false;
+
+		switch (key) {
+		case ' ':
+			select = true;
+			break;
+		case UI_KEY_RETURN:
+		case KEY_RIGHT:
+			if (!strcmp(e->name, "..")) {
+				go_up(v);
+			} else
+			if (e->isdir && strcmp(e->name, ".")) {
+				char *path = join(v->dir, e->name);
+				read_dir(v, path, NULL);
+				free(path);
+			} else {
+				// only move with the cursor keys, but do not select anything
+				select = (key == UI_KEY_RETURN);
+			}
+			break;
+		case KEY_LEFT:
+		case KEY_BACKSPACE:
+		case 8:
+		case 127:
+			go_up(v);
+			break;
+		case '.':
+			v->hidden = !v->hidden;
+			{
+				char *dir = xstrdup(v->dir);
+				read_dir(v, dir, e->name);
+				free(dir);
+			}
+			break;
+		case 'r':
+			if (s) {
+				result = select_recent(s);
+			}
+			break;
+		case 'f':
+			if (s) {
+				result = select_favorite(s);
+			}
+			break;
+		case 'e':
+			if (s) {
+				result = enter_location(v);
+			} else {
+				result = ui_edit("Device", "/dev/");
+			}
+			break;
+		case 'u':
+			if (s) {
+				result = enter_url();
+			}
+			break;
+		default:
+			break;
+		}
+
+		if (select && s == NULL) {
+			if (e->special) {
+				result = xstrdup(e->name);
+			} else
+			if (!e->isdir) {
+				result = join(v->dir, e->name);
+			}
+		} else
+		if (select) {
+			char *path;
+			if (!strcmp(e->name, ".")) {
+				path = xstrdup(v->dir);
+			} else
+			if (!strcmp(e->name, "..")) {
+				path = parent_of(v->dir);
+			} else {
+				path = join(v->dir, e->name);
+			}
+			result = xasprintf("fs:%s", path);
+
+			// start there the next time, so what is next to the selected one can be seen
+			char *up = parent_of(path);
+			set_str(&s->lastdir, v->limit && !strcmp(path, v->limit) ? path : up);
+			free(up);
+			free(path);
+		}
+	}
+	ui_pop();
+
+	clear_entries(v);
+	free(v->dir);
+	return result;
+}
+
 char *select_file(settings_t *s, const char *title, const char *start) {
 
 	fileview_t v;
 	screen_t scr = { title, "Return open  Space select  r recent  f favorites  "
-				"e path  . hidden  Esc back",
+				"u URL  e path  . hidden  Esc back",
 				draw_files, &v, NULL };
-	char *result = NULL;
 	bool ok = false;
 
 	memset(&v, 0, sizeof(v));
@@ -430,89 +649,31 @@ char *select_file(settings_t *s, const char *title, const char *start) {
 		return NULL;
 	}
 
-	ui_push(&scr);
-	while (result == NULL) {
-
-		int key = ui_getkey();
-		entry_t *e = &v.entries[v.pos];
-
-		if (key == UI_KEY_ESC || key == 'q') {
-			break;
-		}
-		if (ui_list_key(key, &v.pos, v.num)) {
-			continue;
-		}
-
-		bool select = false;
-
-		switch (key) {
-		case ' ':
-			select = true;
-			break;
-		case UI_KEY_RETURN:
-		case KEY_RIGHT:
-			if (!strcmp(e->name, "..")) {
-				go_up(&v);
-			} else
-			if (e->isdir && strcmp(e->name, ".")) {
-				char *path = join(v.dir, e->name);
-				read_dir(&v, path, NULL);
-				free(path);
-			} else {
-				// only move with the cursor keys, but do not select anything
-				select = (key == UI_KEY_RETURN);
-			}
-			break;
-		case KEY_LEFT:
-		case KEY_BACKSPACE:
-		case 8:
-		case 127:
-			go_up(&v);
-			break;
-		case '.':
-			v.hidden = !v.hidden;
-			{
-				char *dir = xstrdup(v.dir);
-				read_dir(&v, dir, e->name);
-				free(dir);
-			}
-			break;
-		case 'r':
-			result = select_from_list(" Recent locations", &s->recent);
-			break;
-		case 'f':
-			result = select_from_list(" Favorites", &s->favorites);
-			break;
-		case 'e':
-			result = enter_location(&v);
-			break;
-		default:
-			break;
-		}
-
-		if (select) {
-			char *path;
-			if (!strcmp(e->name, ".")) {
-				path = xstrdup(v.dir);
-			} else
-			if (!strcmp(e->name, "..")) {
-				path = parent_of(v.dir);
-			} else {
-				path = join(v.dir, e->name);
-			}
-			result = xasprintf("fs:%s", path);
-
-			// start there the next time, so what is next to the selected one can be seen
-			char *up = parent_of(path);
-			set_str(&s->lastdir, v.limit && !strcmp(path, v.limit) ? path : up);
-			free(up);
-			free(path);
-		}
-	}
-	ui_pop();
-
-	clear_entries(&v);
-	free(v.dir);
+	char *result = run_selector(&v, &scr, s);
 	free(v.limit);
 	return result;
+}
+
+char *select_device(const char *current) {
+
+	fileview_t v;
+	screen_t scr = { " Serial device", "Return open/select  e enter path  . all devices  Esc back", 
+				draw_files, &v, NULL };
+	bool ok = false;
+
+	memset(&v, 0, sizeof(v));
+	v.devices = true;
+
+	if (current[0] == '/') {
+		char *up = parent_of(current);
+		// may be a device that is only shown with all others
+		v.hidden = access(current, F_OK) == 0 && !is_usual_device(up, strrchr(current, '/') + 1)
+				&& strncmp(up, "/dev/serial/", 12);
+		ok = access(current, F_OK) == 0 && read_dir(&v, up, strrchr(current, '/') + 1);
+		free(up);
+	}
+	if (!ok) {
+		ok = read_dir(&v, "/dev", current);
+	}
+	return ok ? run_selector(&v, &scr, NULL) : NULL;
 }

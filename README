@@ -80,12 +80,13 @@ The server can then be configured with some command line options:
 		content. It consists of a provider name, and a parameter 
 		string for the provider.
 		A provider can be "fs" for the local file system,
-		"tcp" for a TCP/IP connection, or "ftp" or "http" for
-		their respective protocols. Here are examples and 
+		"tcp" for a TCP/IP connection, or "ftp", "ftps", "sftp", 
+		"http" or "https" for their respective protocols. Here are examples and 
 		descriptions of their parameters:
 
 		fs:<directory-path>
-			assigns a local directory or disk image to a drive.
+			assigns a local directory, disk image, or ZIP file 
+			to a drive. ZIP files can only be read.
 			This is the default, so "fs:" can be left out
 		tcp:<hostname>
 			assigns a host name to a drive, any OPEN
@@ -93,7 +94,14 @@ The server can then be configured with some command line options:
 		ftp:<hostname>[/<path>]
 		http:<hostname>[/<path>]
 			assigns an FTP or HTTP path to the drive.
-			Only FTP supports reading a directory though.
+			Only FTP supports reading a directory though. With
+			HTTP the exact name of the file must be given.
+		ftps:[<user>:<password>@]<hostname>[:<port>][/<path>]
+		sftp:[<user>[:<password>]@]<hostname>[:<port>][/<path>]
+		https:<hostname>[:<port>][/<path>]
+			same with encryption, see "Encrypted connections"
+			in doc/README. If there is no secure connection, the
+			error is "54,INSECURE CONNECTION". 
 
 		For example:
 
@@ -102,6 +110,13 @@ The server can then be configured with some command line options:
 			-A2:=ftp:ftp.zimmers.net/pub/cbm
 
 		Use "-A0:=" to un-assign a drive.
+
+	--no-verify-cert
+		Accept all certificates and host keys with "https", "ftps" 
+		and "sftp", e.g. a self-signed certificate. The connection 
+		is encrypted then, but could be intercepted. This is for all
+		drives. Can also be typed in while the server is running, 
+		without the "--". The opposite is "verify-cert".
 
 	-R<directory>
 		Set the run directory, that is used as base for relative
@@ -201,7 +216,7 @@ Planned features for Release 1.0
 	-> done for C64, done for C128,
 	   and VIC20 still to test
 - Use other providers without ASSIGN before, e.g. LOAD"sd:filename",8
-	-> done (for http/ftp/tcp)
+	-> done (for http(s)/ftp(s)/sftp/tcp)
 - bidirectional file support, together with TELNET functionality
 	-> done
 - store configuration parameters in EEPROM
@@ -214,7 +229,7 @@ Further plans
 With the ASSIGN command it is possible to assign drive numbers (like the "0" in "$0") 
 to different service providers. Some of those will be in the atmega, some will be on the PC side.
 Currently there is only one in the atmega, the one that connects via RS232-over-USB. On the PC
-side there currently are five, filesystem, disk images, plain TCP as well as FTP and HTTP. 
+side there currently are filesystem, disk images, ZIP files, plain TCP as well as FTP, FTPS, SFTP, HTTP and HTTPS. 
 All those providers basically implement the "wireformat" protocol, so it is a clearly separated 
 responsibility. If you are willing to help with one of these ideas, feel free to contact me!
 

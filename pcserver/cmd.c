@@ -179,7 +179,8 @@ const char *get_options(const char *name, int len) {
 
 int cmd_open_file(int tfd, const char *inname, int namelen, charset_t cset, drive_and_name_t *lastdrv, char *outbuf, int *outlen, int cmd) {
 
-	
+	(void) lastdrv;	// same parameters as the other commands
+
 	int rv = CBM_ERROR_DRIVE_NOT_READY;
 	file_t *fp = NULL;
 	file_t *dir = NULL;
@@ -249,8 +250,42 @@ int cmd_info(char *outbuf, int *outlen, charset_t outcset) {
 
 // ----------------------------------------------------------------------------------
 
+int cmd_get_drive(int first, char *outbuf, int maxlen, int *outlen, charset_t outcset) {
+
+	for (int i = first; i < MAX_NUMBER_OF_ENDPOINTS; i++) {
+
+		drive_t *drv = drive_find(i);
+		if (drv == NULL) {
+			continue;
+		}
+
+		// what has been assigned, not the current directory
+		char *loc = provider_location(drv->ep);
+		int len = strlen(loc);
+		int max = maxlen - FS_GETDRIVE_NAME - 1;
+
+		outbuf[FS_GETDRIVE_DRIVE] = i;
+		outbuf[FS_GETDRIVE_FLAGS] = 0;
+		if (len > max) {
+			outbuf[FS_GETDRIVE_FLAGS] = FS_GETDRIVE_FLAG_CUT;
+			len = max;
+		}
+		cconv_converter(CHARSET_ASCII, outcset) (loc, len, outbuf + FS_GETDRIVE_NAME, len);
+		outbuf[FS_GETDRIVE_NAME + len] = 0;
+		*outlen = FS_GETDRIVE_NAME + len + 1;
+
+		mem_free(loc);
+		return CBM_ERROR_OK;
+	}
+	return CBM_ERROR_DRIVE_NOT_READY;
+}
+
+// ----------------------------------------------------------------------------------
+
 int cmd_read(int tfd, char *outbuf, int *outlen, int *readflag, charset_t outcset, drive_and_name_t *lastdrv) {
-	
+
+	(void) lastdrv;	// same parameters as the other commands
+
 	int rv = CBM_ERROR_FILE_NOT_OPEN;
 
 	file_t *fp = NULL;

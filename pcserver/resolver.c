@@ -100,7 +100,8 @@ int resolve_endpoint(drive_and_name_t *dname, charset_t cset, int privileged, en
                                                prov->name, dname->name, privileged ? "" : "un-");
 
                         if (prov->tempep != NULL) {
-                               	endpoint_t *ep = prov->tempep((char**)&dname->name, cset, privileged);
+				int err = CBM_ERROR_DRIVE_NOT_READY;
+                               	endpoint_t *ep = prov->tempep((char**)&dname->name, cset, privileged, &err);
                                 if (ep != NULL) {
                                         log_debug("Created temporary endpoint %p\n", ep);
                                         ep->is_temporary = 1;
@@ -108,6 +109,7 @@ int resolve_endpoint(drive_and_name_t *dname, charset_t cset, int privileged, en
 					return CBM_ERROR_OK;
                                 }
 				log_error("Provider '%s' did not provide endpoint!\n", prov->name);
+				return err;
                         } else {
                                 log_error("Provider '%s' does not support temporary drives\n",
                                                   prov->name);

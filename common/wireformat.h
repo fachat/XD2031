@@ -104,7 +104,17 @@
 #define   FS_INITIALIZE  32     /* initialize (e.g. free buffers and remove file locks) */
 
 #define   FS_INFO  	 33     /* server sends info about the server to drive (or command) */
+#define   FS_GETDRIVE	 34	/* get the location that is assigned to a drive */
     
+/*
+ * Reply to FS_GETDRIVE
+ */
+#define	FS_GETDRIVE_DRIVE	0	/* drive number */
+#define	FS_GETDRIVE_FLAGS	1	/* see below */
+#define	FS_GETDRIVE_NAME	2	/* zero-terminated location, like "fs:/path" */
+
+#define	FS_GETDRIVE_FLAG_CUT	0x01	/* the location is too long, so the end is missing */
+
 /*
  * BLOCK and DIRECT commands
  *
@@ -196,5 +206,6 @@
 #define	  FS_DIR_TYPE_REL	4
 #define	  FS_DIR_TYPE_UNKNOWN	255
     
-#endif	/*  */
+#endif	/* 
+ */
     

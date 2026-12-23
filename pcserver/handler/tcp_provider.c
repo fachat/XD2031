@@ -253,7 +253,9 @@ static tn_endpoint_t *create_ep() {
 // Syntax is:
 //	<hostname>:<portname>
 //
-static endpoint_t *tnp_temp(char **name, charset_t cset, int priv) {
+static endpoint_t *tnp_temp(char **name, charset_t cset, int priv, int *err) {
+
+	(void) err;
 
 	(void) priv;
 
@@ -736,9 +738,16 @@ static handler_t tcp_file_handler = {
         NULL,			// fs_mkdir,               // create a directory
         NULL,			// fs_rmdir2,               // remove a directory
         NULL,			// fs_move2,                // move a file or directory
-        tn_dump_file            // dump file
+        tn_dump_file,            // dump file
+	NULL				// location
 };
 
+
+static char *tnp_location(endpoint_t *ep) {
+	char *loc = NULL;
+	mem_append_str2(&loc, "tcp:", ((tn_endpoint_t*) ep)->hostname);
+	return loc;
+}
 
 provider_t tcp_provider = {
 	"tcp",
@@ -752,7 +761,8 @@ provider_t tcp_provider = {
 	tnp_root,			// root - basically only a handle to open files (ports)
 	NULL,				// block
 	NULL,				// format
-	tnp_dump			// dump
+	tnp_dump,			// dump
+	tnp_location			// location
 };
 
 
