@@ -143,6 +143,86 @@ void server_log_add(const char *line) {
 	events |= SRV_EV_CHANGED;
 }
 
+static devinfo_t devinfo;
+static char *last_term = NULL;		// text of the last line if it came from the device
+
+const devinfo_t *server_devinfo(void) {
+	return &devinfo;
+}
+
+static void set_unit(devinfo_t *info, const char *bus, int unit) {
+	if (unit < 4 || unit > 30) {
+		return;
+	}
+	if (!strncmp(bus, "ieee", 4)) {
+		info->ieee_unit = unit;
+	} else
+	if (!strncmp(bus, "iec", 3)) {
+		info->iec_unit = unit;
+	}
+}
+
+// messages from the firmware
+static void parse_term(devinfo_t *info, const char *text) {
+
+	static const char set[] = "SETTING UNIT# TO ";
+	static const char notfound[] = "NV conf '";
+
+	int unit;
+	char bus[5];
+
+	for (const char *p = text; *p; p++) {
+		if (!strncmp(p, "ERROR ", 6)) {
+			// "ERROR SETTING UNIT# ..."
+			p += 6;
+			if (*p == 0) {
+				break;
+			}
+		} else
+		// after an X-command
+		if (!strncmp(p, set, sizeof(set) - 1)) {
+			if (sscanf(p + sizeof(set) - 1, "%d ON %4s", &unit, bus) == 2) {
+				set_unit(info, bus, unit);
+			}
+		} else
+		// Read from the EEPROM when the device starts. The comma is checked, as the number may be cut
+		if (!strncmp(p, "NV i", 4)) {
+			char comma;
+			if (sscanf(p + 3, "%4[a-z]: XU=%d%c", bus, &unit, &comma) == 3 && comma == ',') {
+				set_unit(info, bus, unit);
+			}
+		} else
+		// nothing in the EEPROM, uses the default
+		if (!strncmp(p, notfound, sizeof(notfound) - 1)) {
+			set_unit(info, p + sizeof(notfound) - 1, 8);
+		}
+	}
+}
+
+void devinfo_parse(devinfo_t *info, const char *line) {
+
+	if (!strncmp(line, ">>>: ", 5)) {
+		line += 5;
+		if (!strncmp(line, "Starting...", 11)) {
+			// the device has been reset
+			info->iec_unit = 0;
+			info->ieee_unit = 0;
+			set_str(&last_term, "");
+		}
+		// The device sends its messages in packets, so a line can be split into two
+		char *text = xasprintf("%s%s", last_term ? last_term : "", line);
+		parse_term(info, text);
+		free(text);
+		set_str(&last_term, line);
+		return;
+	}
+	// sent by the device, and used by the server. If it is not known the server keeps the old one
+	if (!strcmp(line, "INF:CHARSET: PETSCII") || !strcmp(line, "INF:CHARSET: ASCII")) {
+		info->petscii = (line[13] == 'P');
+		info->charset_known = true;
+	}
+}
+
 static void log_line_done(void) {
 
 	line_buf[line_len] = 0;
@@ -164,6 +244,7 @@ static void log_line_done(void) {
 		set_error("%.500s", line_buf + 4);
 		log_error_time = now_ms();
 	}
+	devinfo_parse(&devinfo, line_buf);
 	server_log_add(line_buf);
 }
 
@@ -652,6 +733,9 @@ bool server_start(const settings_t *s) {
 		return set_error("Can not create pipe: %s", strerror(err));
 	}
 
+	memset(&devinfo, 0, sizeof(devinfo));
+	set_str(&last_term, "");
+
 	loclist_t args = { NULL, 0 };
 	build_args(&args, s);
 
@@ -765,6 +849,7 @@ static void check_exit(void) {
 	server_log_add(msg);
 	free(msg);
 
+	memset(&devinfo, 0, sizeof(devinfo));
 	pid = -1;
 	state = SRV_STOPPED;
 	events |= SRV_EV_CHANGED | SRV_EV_EXIT;

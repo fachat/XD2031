@@ -98,6 +98,17 @@ If there is a password in a URL ("ftps://joe:secret@example.com"), it is stored 
 shown on the screen. With SFTP it is better to use a key.
 
 
+The status line at the bottom shows what the device is really using: 
+
+	IEC unit, IEEE488 unit	unit number (device address) on each bus
+	Charset			"PETSCII <-> ASCII" if file names are converted between the PETSCII of the 
+				Commodore and the ASCII of the server, or "ASCII" if they are not translated
+
+This is taken from the messages of the device in the log. "-" means that it has not been reported (yet). The 
+device tells its unit numbers when it is reset and reads them from its EEPROM, and when they are set, e.g. by the 
+options above, or with "XU=9" on the command channel. So if only "-" is shown, set the option, or reset the device.
+
+
 DRIVES ASSIGNED IN THE SERVER
 -----------------------------
 

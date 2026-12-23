@@ -41,8 +41,8 @@ enum {
 };
 
 /*
- * A screen fills the whole terminal except the last two lines: the last one but one is for
- * messages and input, the last one shows the available keys.
+ * A screen fills the whole terminal except the last three lines. These are for messages and input, 
+ * for the status, and the last one shows the available keys.
  */
 typedef struct screen_s {
 	const char *title;
@@ -74,6 +74,9 @@ int ui_getkey(void);
 
 // Show a message until the next key is pressed
 void ui_message(int color, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
+// Set the text of the status line
+void ui_status(const char *text);
 
 // Print a text with exactly the given width. If it is too long the end is cut off, 
 // or the start if keepend is set (useful for paths)

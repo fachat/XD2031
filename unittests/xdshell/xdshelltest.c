@@ -231,6 +231,43 @@ static void test_server_missing() {
 	settings_free(&s);
 }
 
+static const char *parse(devinfo_t *info, const char *line) {
+	static char buf[50];
+	devinfo_parse(info, line);
+	snprintf(buf, sizeof(buf), "%d %d %s", info->iec_unit, info->ieee_unit, 
+			!info->charset_known ? "?" : (info->petscii ? "PETSCII" : "ASCII"));
+	return buf;
+}
+
+static void test_devinfo() {
+
+	devinfo_t i;
+	memset(&i, 0, sizeof(i));
+
+	mu_assert_err_str_eq("other line", parse(&i, "INF:SETTING UNIT# TO 9 ON iec"), "0 0 ?");
+	mu_assert_err_str_eq("start", parse(&i, ">>>: Starting..."), "0 0 ?");
+	mu_assert_err_str_eq("EEPROM", parse(&i, ">>>: NV iec: XU=11, XD=0, X*=+"), "11 0 ?");
+	mu_assert_err_str_eq("outdated", parse(&i, ">>>: (outdated) NV ieee: XU=12, XD=0"), "11 12 ?");
+	mu_assert_err_str_eq("charset", parse(&i, "INF:CHARSET: PETSCII"), "11 12 PETSCII");
+	mu_assert_err_str_eq("X-command", parse(&i, ">>>: SETTING UNIT# TO 9 ON iec"), "9 12 PETSCII");
+	mu_assert_err_str_eq("X-command", parse(&i, ">>>: SETTING UNIT# TO 30 ON ieee"), "9 30 PETSCII");
+	mu_assert_err_str_eq("error", parse(&i, ">>>: ERROR SETTING UNIT# TO 31 ON iec"), "9 30 PETSCII");
+	mu_assert_err_str_eq("error", parse(&i, ">>>: ERROR SETTING UNIT# TO 10 ON iec"), "9 30 PETSCII");
+	mu_assert_err_str_eq("charset", parse(&i, "INF:CHARSET: ASCII"), "9 30 ASCII");
+	mu_assert_err_str_eq("unknown charset", parse(&i, "INF:CHARSET: FOO"), "9 30 ASCII");
+
+	// split into two packets
+	mu_assert_err_str_eq("part 1", parse(&i, ">>>: NV iec: XU=1"), "9 30 ASCII");
+	mu_assert_err_str_eq("part 2", parse(&i, ">>>: 0, XD=0"), "10 30 ASCII");
+	mu_assert_err_str_eq("part 1", parse(&i, ">>>: SETTING UNIT# TO 1"), "10 30 ASCII");
+	mu_assert_err_str_eq("part 2", parse(&i, ">>>: 5 ON iee"), "10 30 ASCII");
+
+	// device has been reset
+	mu_assert_err_str_eq("reset", parse(&i, ">>>: Starting..."), "0 0 ASCII");
+	mu_assert_err_str_eq("not in EEPROM", parse(&i, ">>>: ERR: NV conf 'ieee' not found"), "0 8 ASCII");
+	mu_assert_err_str_eq("not a bus", parse(&i, ">>>: NV *: *=42"), "0 8 ASCII");
+}
+
 // ----------------------------------------------------------------------------
 
 int main(int argc, const char *argv[]) {
@@ -258,6 +295,7 @@ int main(int argc, const char *argv[]) {
 	mu_add("lists", test_lists);
 	mu_add("save_load", test_save_load);
 	mu_add("locations", test_locations);
+	mu_add("devinfo", test_devinfo);
 	mu_add("server", test_server);
 	mu_add("server_limited", test_server_limited);
 	mu_add("server_missing", test_server_missing);

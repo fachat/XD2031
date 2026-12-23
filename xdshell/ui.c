@@ -40,6 +40,7 @@ static screen_t *current = NULL;
 static ui_idle_t idle_func;
 static volatile sig_atomic_t quit_flag = 0;
 
+static char *status = NULL;
 static char *message = NULL;
 static int message_color;
 
@@ -199,7 +200,9 @@ void ui_text(int y, int x, int width, const char *text, int color, bool reverse,
 
 static void draw_bottom(void) {
 
-	int y = LINES - 2;
+	int y = LINES - 3;
+
+	ui_text(LINES - 2, 0, COLS, status ? status : "", UI_TERM, false, false);
 
 	// two blanks between the keys look better, but only if there is enough room
 	char *keys = xstrdup(current->keys);
@@ -251,12 +254,17 @@ static void draw_bottom(void) {
 void ui_draw(void) {
 
 	erase();
-	if (LINES >= 4) {
+	if (LINES >= 5) {
 		ui_text(0, 0, COLS, current->title, UI_TITLE, false, false);
-		current->draw(current->data, 1, LINES - 3);
+		current->draw(current->data, 1, LINES - 4);
 	}
 	draw_bottom();
 	refresh();
+}
+
+void ui_status(const char *text) {
+	free(status);
+	status = xstrdup(text);
 }
 
 void ui_message(int color, const char *fmt, ...) {
@@ -436,7 +444,7 @@ char *ui_edit(const char *prompt, const char *value) {
 
 bool ui_list_key(int key, int *pos, int num) {
 
-	int page = LINES > 8 ? LINES - 6 : 2;
+	int page = LINES > 9 ? LINES - 7 : 2;
 	int p = *pos;
 
 	switch (key) {

@@ -354,6 +354,25 @@ static bool have_conflicts(void) {
 	return false;
 }
 
+// unit numbers and character set, as reported by the device
+static void update_status(void) {
+
+	const devinfo_t *info = server_devinfo();
+	char iec[12] = "-";
+	char ieee[12] = "-";
+
+	if (info->iec_unit) {
+		snprintf(iec, sizeof(iec), "%d", info->iec_unit);
+	}
+	if (info->ieee_unit) {
+		snprintf(ieee, sizeof(ieee), "%d", info->ieee_unit);
+	}
+	char *text = xasprintf(" IEC unit: %s   IEEE488 unit: %s   Charset: %s", iec, ieee,
+			!info->charset_known ? "-" : (info->petscii ? "PETSCII <-> ASCII" : "ASCII (not translated)"));
+	ui_status(text);
+	free(text);
+}
+
 // called while waiting for a key
 static bool idle(void) {
 
@@ -376,6 +395,9 @@ static bool idle(void) {
 			ui_message(UI_ERROR, "The server has ended: %s", 
 					server_error()[0] ? server_error() : "no error given, maybe the device is lost");
 		}
+	}
+	if (ev) {
+		update_status();
 	}
 	return ev != 0;
 }
@@ -1033,6 +1055,7 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 
+	update_status();
 	int missing = check_drives();
 	if (missing) {
 		ui_message(UI_ERROR, "%d drive(s) not available", missing);

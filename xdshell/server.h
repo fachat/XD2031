@@ -82,6 +82,23 @@ bool server_no_answer(void);
 
 // The log. Line 0 is the oldest one that is still available
 int server_log_num(void);
+
+/*
+ * What the device has told about itself. This is taken from the log, and reset when the server or the
+ * device starts.
+ */
+typedef struct {
+	int iec_unit;		// unit numbers, 0 if not known
+	int ieee_unit;
+	bool petscii;		// PETSCII on the bus is converted to ASCII, only valid if charset_known
+	bool charset_known;
+} devinfo_t;
+
+const devinfo_t *server_devinfo(void);
+
+// Look for information about the device in a line of the log
+void devinfo_parse(devinfo_t *info, const char *line);
+
 const char *server_log_line(int n);
 
 // Add own messages to the log
